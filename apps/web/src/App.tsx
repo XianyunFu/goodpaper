@@ -3,12 +3,13 @@ import {
   DEVICES,
   EMPTY_FILL,
   FILL_TEXTURES,
-  LAYOUT_DEFAULTS,
   LAYOUTS,
   PAPER_STOCKS,
   SHAPE_LIBRARY,
   THEMES,
   borderBox,
+  buildBackPage,
+  buildCoverPage,
   buildNotebook,
   createPage,
   drawLayout,
@@ -33,6 +34,7 @@ import {
   type ImageFit,
   type Orientation,
   type PaperStockId,
+  type PageModel,
   type ParamValue,
   type RegionFill,
   type ShapeKind,
@@ -48,6 +50,21 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { BUILTIN_FONTS, downloadBlob, loadFonts, loadImage, rasterize, registerFont } from "@/lib/assets";
 import { Guide } from "@/Guide";
+import {
+  GROUP_KEY,
+  STUDIO_KEY,
+  bookLabel,
+  cloneSheet,
+  defaultParams,
+  defaultSheet,
+  expandedCount,
+  readGroups,
+  readStudio,
+  type BookEntry,
+  type GroupId,
+  type GroupState,
+  type SheetConfig,
+} from "@/studio";
 
 type Mode = "sheet" | "book";
 type View = "studio" | "guide" | "saved";
@@ -75,10 +92,10 @@ interface StickerItem {
 }
 
 const SAVE_KEY = "goodpaper.saved.v2";
-const ACCORDION_KEY = "goodpaper.accordion.v1";
-const SHEET_KEY = "goodpaper.sheet.v5";
 type LineId = "split" | "summary" | "border";
-type AccordionState = { stock: boolean; layout: boolean; theme: boolean };
+const boot = readStudio();
+const bootEntry = boot.book.find((entry) => entry.id === boot.activeBookId);
+const bootConfig = bootEntry?.kind === "inner" ? bootEntry.config : boot.drafts[boot.layoutId] ?? defaultSheet(boot.layoutId);
 const FONT_MAP = {
   sans: '"Noto Sans SC", sans-serif',
   serif: '"Noto Serif SC", serif',
@@ -96,15 +113,24 @@ export default function App() {
   const [orientation, setOrientation] = useState<Orientation>("portrait");
   const [themeId, setThemeId] = useState("cream");
   const [customTheme, setCustomTheme] = useState<Theme | null>(null);
-  const [layoutId, setLayoutId] = useState("grid-full");
-  const [params, setParams] = useState<Record<string, ParamValue>>(() => ({ ...LAYOUT_DEFAULTS, splitRatio: 0.5, ...(readSheet().params ?? {}) }));
-  const [stock, setStock] = useState<PaperStockId>(() => readSheet().stock ?? "cream");
-  const [texture, setTexture] = useState(() => readSheet().texture ?? 0.4);
-  const [fills, setFills] = useState<Record<string, RegionFill>>(() => readSheet().fills ?? {});
+  const [layoutId, setLayoutId] = useState(bootConfig.layoutId);
+  const [params, setParams] = useState<Record<string, ParamValue>>(() => ({ ...defaultParams(bootConfig.layoutId), ...bootConfig.params }));
+  const [stock, setStock] = useState<PaperStockId>(() => bootConfig.stock);
+  const [texture, setTexture] = useState(() => bootConfig.texture);
+  const [fills, setFills] = useState<Record<string, RegionFill>>(() => bootConfig.fills);
   const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
   const [selectedLine, setSelectedLine] = useState<LineId | null>(null);
-  const [accordion, setAccordion] = useState<AccordionState>(() => readAccordion());
-  const [textBoxes, setTextBoxes] = useState<TextBox[]>([]);
+  const [groups, setGroups] = useState<GroupState>(() => readGroups());
+  const [drafts, setDrafts] = useState<Record<string, SheetConfig>>(() => boot.drafts);
+  const [book, setBook] = useState<BookEntry[]>(() => boot.book);
+  const [activeBookId, setActiveBookId] = useState<string | null>(() => boot.activeBookId);
+  const [addCount, setAddCount] = useState(10);
+  const [adding, setAdding] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [dragBookId, setDragBookId] = useState<string | null>(null);
+  const [textBoxes, setTextBoxes] = useState<TextBox[]>(() => bootConfig.textBoxes);
+  const [shapes, setShapes] = useState<ShapePlacement[]>(() => bootConfig.shapes);
+  const [stickers, setStickers] = useState<StickerPlacement[]>(() => bootConfig.stickers);
   const [editingBox, setEditingBox] = useState<string | null>(null);
   const [customFonts, setCustomFonts] = useState<Record<string, ArrayBuffer>>({});
   const [fontChoices, setFontChoices] = useState<{ id: string; name: string }[]>(BUILTIN_FONTS.map((font) => ({ id: font.id, name: font.name })));
@@ -123,10 +149,8 @@ export default function App() {
   const [headerAlign, setHeaderAlign] = useState<"left" | "center">("left");
   const [logoSrc, setLogoSrc] = useState("/logos/mascot.svg");
   const [logoSize, setLogoSize] = useState(0.1);
-  const [shapes, setShapes] = useState<ShapePlacement[]>([]);
   const [uiTheme, setUiTheme] = useState<"light" | "dark">("light");
   const [pageIndex, setPageIndex] = useState(0);
-  const [stickers, setStickers] = useState<StickerPlacement[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [library, setLibrary] = useState<StickerItem[]>([]);
   const [status, setStatus] = useState("");
@@ -141,6 +165,7 @@ export default function App() {
   const theme = themeForStock(customTheme ?? getTheme(themeId), stock);
   const spec = useMemo(() => pageSpec(deviceId, orientation), [deviceId, orientation]);
   const layout = getLayout(layoutId);
+  const activeEntry = book.find((entry) => entry.id === activeBookId) ?? null;
 
   const pages = useMemo(() => {
     if (mode === "book") {
@@ -171,17 +196,14 @@ export default function App() {
       });
     }
     if (picking) return [buildIndexPage(spec, theme, stock, texture, params)];
-    const page = createPage(spec, theme);
-    const stockInfo = getStock(stock);
-    page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: stockInfo.color });
-    page.ops.push({ t: "texture", kind: stock, intensity: texture, seed: 17 });
-    drawLayout(page, layoutId, params, fills);
-    drawPageBorder(page, params);
-    [...textBoxes.map((item) => ({ z: item.z, draw: () => drawTextBox(page, item) })), ...stickers.map((item) => ({ z: item.z, draw: () => page.image({ t: "image", src: item.src, x: item.x, y: item.y, w: item.w, h: item.h, rotation: item.rotation }) })), ...shapes.map((item) => ({ z: item.z, draw: () => drawShape(page, item) }))]
-      .sort((a, b) => a.z - b.z)
-      .forEach((item) => item.draw());
-    return [finishPage("sheet", layout.name, page, theme.paper)];
-  }, [mode, picking, spec, theme, year, dated, title, owner, stock, texture, coverLayout, coverImage, coverImageBottom, subtitle, bandText, spineColor, logoSrc, logoSize, chapterName, seriesName, headerAlign, layoutId, params, fills, textBoxes, stickers, shapes, layout.name]);
+    if (activeEntry?.kind === "cover") {
+      return [buildCoverPage(spec, theme, coverOptions(title, subtitle, owner, bandText, spineColor, coverLayout, coverImage, coverImageBottom, book))];
+    }
+    if (activeEntry?.kind === "back") {
+      return [buildBackPage(spec, theme, { title, seriesName, coverImageBottom })];
+    }
+    return [renderSheetPage(spec, theme, { layoutId, params, stock, texture, fills, textBoxes, shapes, stickers })];
+  }, [mode, picking, spec, theme, year, dated, title, owner, stock, texture, coverLayout, coverImage, coverImageBottom, subtitle, bandText, spineColor, logoSrc, logoSize, chapterName, seriesName, headerAlign, layoutId, params, fills, textBoxes, stickers, shapes, layout.name, activeEntry, book]);
 
   const current = pages[Math.min(pageIndex, pages.length - 1)] ?? pages[0];
   const selectedBox = textBoxes.find((item) => item.id === selected);
@@ -206,16 +228,19 @@ export default function App() {
   }, [mode]);
 
   useEffect(() => {
-    localStorage.setItem(ACCORDION_KEY, JSON.stringify(accordion));
-  }, [accordion]);
+    localStorage.setItem(GROUP_KEY, JSON.stringify(groups));
+  }, [groups]);
 
   useEffect(() => {
+    const config: SheetConfig = { layoutId, params, stock, texture, fills, textBoxes, shapes, stickers };
+    const nextDrafts = !activeBookId && !picking ? { ...drafts, [layoutId]: config } : drafts;
+    const nextBook = activeEntry?.kind === "inner" ? book.map((entry) => entry.id === activeBookId ? { ...entry, config } : entry) : book;
     try {
-      localStorage.setItem(SHEET_KEY, JSON.stringify({ layoutId, params, stock, texture, fills, themeId }));
+      localStorage.setItem(STUDIO_KEY, JSON.stringify({ layoutId, activeBookId, drafts: nextDrafts, book: nextBook }));
     } catch {
       setStatus("图片太大，这次没能写进本地。");
     }
-  }, [layoutId, params, stock, texture, fills, themeId]);
+  }, [layoutId, params, stock, texture, fills, textBoxes, shapes, stickers, drafts, book, activeBookId, activeEntry, picking]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -239,7 +264,7 @@ export default function App() {
         ...FONT_MAP,
         ...Object.fromEntries(fontChoices.filter((font) => font.id.startsWith("user-")).map((font) => [font.id, `"${font.id}"`])),
       }, loadImage);
-      if (mode === "sheet" && !picking) {
+      if (mode === "sheet" && !picking && (!activeEntry || activeEntry.kind === "inner")) {
         const guides = layoutGuides(spec.widthPx, spec.heightPx, layoutId, params, (mm) => (mm / 25.4) * spec.dpi);
         ctx.save();
         if (guides.splitX != null && (hover === "split" || drag.current?.kind === "split")) {
@@ -308,17 +333,58 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [current, selected, selectedBox, selectedShape, selectedSticker, selectedRegion, selectedLine, textBoxes, theme.accent, fontChoices, mode, picking, hover, dragHint, layoutId, params, spec]);
+  }, [current, selected, selectedBox, selectedShape, selectedSticker, selectedRegion, selectedLine, textBoxes, theme.accent, fontChoices, mode, picking, hover, dragHint, layoutId, params, spec, activeEntry]);
 
-  function chooseLayout(id: string) {
-    const next = getLayout(id);
-    setLayoutId(id);
-    setParams({ ...LAYOUT_DEFAULTS, splitRatio: next.split === "half" ? 0.5 : 0.32 });
-    setPicking(false);
-    setTextBoxes((list) => list.length ? list : [presetTitle(next.name, spec.widthPx, spec.heightPx)]);
+  function snapshot(): SheetConfig {
+    return { layoutId, params, stock, texture, fills, textBoxes, shapes, stickers };
+  }
+
+  function rememberCurrent() {
+    const config = snapshot();
+    if (activeEntry?.kind === "inner") {
+      setBook((list) => list.map((entry) => entry.id === activeBookId ? { ...entry, config } : entry));
+      return;
+    }
+    if (!picking && !activeBookId) setDrafts((prev) => ({ ...prev, [layoutId]: config }));
+  }
+
+  function loadSheet(config: SheetConfig) {
+    const next = getLayout(config.layoutId);
+    setLayoutId(config.layoutId);
+    setParams({ ...defaultParams(config.layoutId), ...config.params });
+    setStock(config.stock);
+    setTexture(config.texture);
+    setFills(config.fills ?? {});
+    setTextBoxes(config.textBoxes?.length ? config.textBoxes : [presetTitle(next.name, spec.widthPx, spec.heightPx)]);
+    setShapes(config.shapes ?? []);
+    setStickers(config.stickers ?? []);
     setSelected(null);
     setSelectedRegion(null);
     setSelectedLine(null);
+    setEditingBox(null);
+  }
+
+  function chooseLayout(id: string) {
+    rememberCurrent();
+    setActiveBookId(null);
+    setMode("sheet");
+    loadSheet(drafts[id] ? cloneSheet(drafts[id]) : defaultSheet(id));
+    setPicking(false);
+  }
+
+  function openBookEntry(id: string) {
+    rememberCurrent();
+    const entry = book.find((item) => item.id === id);
+    if (!entry) return;
+    setActiveBookId(id);
+    setMode("sheet");
+    setPicking(false);
+    if (entry.kind === "inner") loadSheet(cloneSheet(entry.config));
+    else {
+      setSelected(null);
+      setSelectedRegion(null);
+      setSelectedLine(null);
+    }
   }
 
   function addTextBox(x: number, y: number) {
@@ -406,6 +472,7 @@ export default function App() {
       if (link) setPageIndex(link.targetPage);
       return;
     }
+    if (activeEntry && activeEntry.kind !== "inner") return;
     if (tool === "text") {
       addTextBox(point.x, point.y);
       return;
@@ -517,7 +584,7 @@ export default function App() {
   }
 
   function updateHover(canvas: HTMLCanvasElement, point: { x: number; y: number }) {
-    if (mode !== "sheet" || picking) {
+    if (mode !== "sheet" || picking || (activeEntry && activeEntry.kind !== "inner")) {
       canvas.style.cursor = "default";
       setHover(null);
       return;
@@ -593,14 +660,94 @@ export default function App() {
   }
 
   function buildSheetPage() {
-    const page = createPage(spec, theme);
-    const stockInfo = getStock(stock);
-    page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: stockInfo.color });
-    page.ops.push({ t: "texture", kind: stock, intensity: texture, seed: 17 });
-    drawLayout(page, layoutId, params, fills);
-    drawPageBorder(page, params);
-    textBoxes.forEach((item) => drawTextBox(page, item));
-    return finishPage("sheet", layout.name, page, theme.paper);
+    if (current && !picking) return current;
+    return renderSheetPage(spec, theme, snapshot());
+  }
+
+  function assembledPages(entries: BookEntry[]) {
+    const models: PageModel[] = [];
+    const starts: { label: string; targetPage: number }[] = [];
+    for (const entry of entries) {
+      const start = models.length;
+      if (entry.kind === "cover") {
+        models.push(buildCoverPage(spec, theme, coverOptions(title, subtitle, owner, bandText, spineColor, coverLayout, coverImage, coverImageBottom, entries)));
+      } else if (entry.kind === "back") {
+        models.push(buildBackPage(spec, theme, { title, seriesName, coverImageBottom }));
+      } else {
+        const page = renderSheetPage(spec, themeForStock(customTheme ?? getTheme(themeId), entry.config.stock), entry.config);
+        const copies = Math.max(1, entry.count);
+        for (let index = 0; index < copies; index += 1) models.push(page);
+        starts.push({ label: `${getLayout(entry.config.layoutId).name} ×${copies}    ${start + 1}`, targetPage: start });
+      }
+    }
+    const coverIndex = entries.findIndex((entry) => entry.kind === "cover");
+    if (coverIndex >= 0) {
+      models[0] = buildCoverPage(spec, theme, { ...coverOptions(title, subtitle, owner, bandText, spineColor, coverLayout, coverImage, coverImageBottom, entries), contents: starts });
+    }
+    return models;
+  }
+
+  async function exportPages(pagesToExport: PageModel[], templateName: string) {
+    setBusy(true);
+    setStatus("正在生成 PDF…");
+    const started = performance.now();
+    try {
+      const fonts = await loadFonts(customFonts);
+      const bytes = await exportPdf({ pages: pagesToExport, dpi: spec.dpi, fonts, title: `好纸 ${templateName}`, rasterize, originalImage });
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      downloadBlob(new Blob([copy], { type: "application/pdf" }), exportFilename(spec.deviceName, templateName, "pdf"));
+      const seconds = ((performance.now() - started) / 1000).toFixed(1);
+      setStatus(`已导出 PDF，${pagesToExport.length} 页，${(copy.byteLength / 1024 / 1024).toFixed(2)} MB，用时 ${seconds} 秒。`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "导出失败");
+    } finally {
+      setBusy(false);
+      setExportOpen(false);
+    }
+  }
+
+  function addCurrentToBook() {
+    rememberCurrent();
+    const entry: BookEntry = {
+      id: `book-${Date.now()}`,
+      kind: "inner",
+      count: Math.max(1, Math.round(addCount) || 1),
+      checked: true,
+      config: cloneSheet(snapshot()),
+    };
+    setBook((list) => {
+      const backIndex = list.findIndex((item) => item.kind === "back");
+      if (backIndex < 0) return [...list, entry];
+      return [...list.slice(0, backIndex), entry, ...list.slice(backIndex)];
+    });
+    setAdding(false);
+    setPicking(true);
+    setActiveBookId(null);
+    setStatus(`已加入 ${layout.name} ×${entry.count}。可以继续选下一款纸型。`);
+  }
+
+  function addSpecial(kind: "cover" | "back") {
+    rememberCurrent();
+    if (book.some((entry) => entry.kind === kind)) {
+      setStatus(kind === "cover" ? "封面已经在笔记本里。" : "结尾页已经在笔记本里。");
+      return;
+    }
+    const entry: BookEntry = { id: `book-${Date.now()}`, kind, count: 1, checked: true, config: defaultSheet(layoutId) };
+    setBook((list) => kind === "cover" ? [entry, ...list] : [...list, entry]);
+    setStatus(kind === "cover" ? "已加入封面。" : "已加入结尾页。");
+  }
+
+  function moveBookEntry(fromId: string, toId: string) {
+    setBook((list) => {
+      const from = list.findIndex((entry) => entry.id === fromId);
+      const to = list.findIndex((entry) => entry.id === toId);
+      if (from < 0 || to < 0 || list[from].kind !== "inner" || list[to].kind !== "inner") return list;
+      const next = [...list];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      return next;
+    });
   }
 
   function saveCurrent() {
@@ -624,8 +771,8 @@ export default function App() {
 
   const selectedLayerZ = selectedBox?.z ?? selectedShape?.z ?? selectedSticker?.z ?? 0;
 
-  function toggleAccordion(key: keyof AccordionState) {
-    setAccordion((current) => ({ ...current, [key]: !current[key] }));
+  function toggleGroup(key: GroupId) {
+    setGroups((current) => ({ ...current, [key]: !current[key] }));
   }
 
   return (
@@ -643,8 +790,27 @@ export default function App() {
           <Button size="sm" variant="ghost" onClick={() => setView(view === "saved" ? "studio" : "saved")}>收藏</Button>
         </div>
         <div className="top-export">
-          <Button size="sm" disabled={busy} onClick={() => exportCurrent("pdf")}>导出 PDF</Button>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => exportCurrent("png")}>导出 PNG</Button>
+          <div className="export-menu">
+            <Button size="sm" disabled={busy} onClick={() => setExportOpen((open) => !open)}>导出</Button>
+            {exportOpen && (
+              <div className="export-pop">
+                <button onClick={() => exportCurrent("pdf")}>导出本页</button>
+                <button onClick={() => {
+                  rememberCurrent();
+                  const entries = book.map((entry) => entry.id === activeBookId && entry.kind === "inner" ? { ...entry, config: snapshot() } : entry);
+                  if (!entries.length) { setStatus("笔记本还是空的，先把页面加进去。"); setExportOpen(false); return; }
+                  void exportPages(assembledPages(entries), title || "整本笔记本");
+                }}>导出整本笔记本</button>
+                <button onClick={() => {
+                  rememberCurrent();
+                  const entries = book.filter((entry) => entry.checked).map((entry) => entry.id === activeBookId && entry.kind === "inner" ? { ...entry, config: snapshot() } : entry);
+                  if (!entries.length) { setStatus("先勾选要导出的页面。"); setExportOpen(false); return; }
+                  void exportPages(assembledPages(entries), "所选页面");
+                }}>导出所选页面</button>
+                <button onClick={() => exportCurrent("png")}>导出本页 PNG</button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -791,17 +957,63 @@ export default function App() {
             )}
           </aside>
 
+          <aside className="page-rail">
+            <p className="panel-title">页面列</p>
+            <div className="page-rail-actions">
+              <button onClick={() => addSpecial("cover")}>封面</button>
+              <button onClick={() => addSpecial("back")}>结尾页</button>
+            </div>
+            {book.length === 0 && <p className="page-empty">还没有页面。做好一页后点「添加到笔记本」。</p>}
+            {book.map((entry) => (
+              <div
+                key={entry.id}
+                className={activeBookId === entry.id ? "book-card active" : "book-card"}
+                draggable={entry.kind === "inner"}
+                onDragStart={() => setDragBookId(entry.id)}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={() => { if (dragBookId) moveBookEntry(dragBookId, entry.id); setDragBookId(null); }}
+              >
+                <button className="book-open" onClick={() => openBookEntry(entry.id)}>
+                  <BookThumb entry={entry} theme={theme} spec={spec} title={title} subtitle={subtitle} owner={owner} bandText={bandText} spineColor={spineColor} coverLayout={coverLayout} coverImage={coverImage} coverImageBottom={coverImageBottom} seriesName={seriesName} book={book} />
+                  <span>{bookLabel(entry, getLayout(entry.config.layoutId).name)}</span>
+                </button>
+                <label className="book-check"><input type="checkbox" checked={entry.checked} onChange={(event) => setBook((list) => list.map((item) => item.id === entry.id ? { ...item, checked: event.target.checked } : item))} />导出</label>
+                {entry.kind === "inner" && (
+                  <label className="book-count">页数<input type="number" min={1} max={200} value={entry.count} onChange={(event) => setBook((list) => list.map((item) => item.id === entry.id ? { ...item, count: Math.max(1, Number(event.target.value) || 1) } : item))} /></label>
+                )}
+                <div className="book-ops">
+                  <button onClick={() => setBook((list) => {
+                    const index = list.findIndex((item) => item.id === entry.id);
+                    const copy = { ...entry, id: `book-${Date.now()}`, config: cloneSheet(entry.config) };
+                    return [...list.slice(0, index + 1), copy, ...list.slice(index + 1)];
+                  })}>复制</button>
+                  <button onClick={() => { setBook((list) => list.filter((item) => item.id !== entry.id)); if (activeBookId === entry.id) setActiveBookId(null); }}>删除</button>
+                </div>
+              </div>
+            ))}
+            <p className="page-total">展开后 {expandedCount(book)} 页</p>
+          </aside>
+
           <section className="stage" ref={stageRef}>
             <div className="stage-meta">
-              <span>{mode === "book" ? `${current?.title} · ${pageIndex + 1}/${pages.length}` : picking ? "纸型索引 / 24 款版式" : layout.name}</span>
+              <span>{mode === "book" ? `${current?.title} · ${pageIndex + 1}/${pages.length}` : picking ? "纸型索引 / 24 款版式" : activeEntry?.kind === "cover" ? "封面" : activeEntry?.kind === "back" ? "结尾页" : layout.name}</span>
               {mode === "book" && (
                 <span className="flex gap-2">
                   <Button size="sm" variant="outline" disabled={pageIndex <= 0} onClick={() => setPageIndex((value) => value - 1)}>上一页</Button>
                   <Button size="sm" variant="outline" disabled={pageIndex >= pages.length - 1} onClick={() => setPageIndex((value) => value + 1)}>下一页</Button>
                 </span>
               )}
-              {mode === "sheet" && !picking && <Button size="sm" variant="outline" onClick={() => setPicking(true)}>返回索引墙</Button>}
-              {mode === "sheet" && !picking && <Button size="sm" variant={tool === "text" ? "default" : "outline"} onClick={() => setTool(tool === "text" ? "select" : "text")}>文本框</Button>}
+              {mode === "sheet" && !picking && <Button size="sm" variant="outline" onClick={() => { rememberCurrent(); setActiveBookId(null); setPicking(true); }}>返回索引墙</Button>}
+              {mode === "sheet" && !picking && (!activeEntry || activeEntry.kind === "inner") && <Button size="sm" variant={tool === "text" ? "default" : "outline"} onClick={() => setTool(tool === "text" ? "select" : "text")}>文本框</Button>}
+              {mode === "sheet" && !picking && (!activeEntry || activeEntry.kind === "inner") && !adding && <Button size="sm" onClick={() => setAdding(true)}>＋ 添加到笔记本</Button>}
+              {adding && (
+                <span className="add-count">
+                  重复页数
+                  <input type="number" min={1} max={200} value={addCount} onChange={(event) => setAddCount(Math.max(1, Number(event.target.value) || 1))} />
+                  <Button size="sm" onClick={addCurrentToBook}>加入</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>取消</Button>
+                </span>
+              )}
             </div>
             <div className="stage-canvas">
               <canvas
@@ -901,104 +1113,75 @@ export default function App() {
                 }}
                 onClose={() => setSelectedRegion(null)}
               />
+            ) : activeEntry && activeEntry.kind !== "inner" ? (
+              <GroupCard title="纸张" open={groups.paper} onToggle={() => toggleGroup("paper")}>
+                <label className="ctrl-label">封面标题</label>
+                <Input value={title} onChange={(event) => setTitle(event.target.value)} />
+                <label className="ctrl-label">副标题</label>
+                <Input value={subtitle} onChange={(event) => setSubtitle(event.target.value)} />
+                <ColorField label="书脊颜色" value={spineColor} onChange={setSpineColor} />
+                <p className="ctrl-note">封面目录会在导出整本时链到各段内页。</p>
+              </GroupCard>
             ) : (
               <>
-                <Accordion title="纸张类型" open={accordion.stock} onToggle={() => toggleAccordion("stock")}>
+                <GroupCard title="纸张" open={groups.paper} onToggle={() => toggleGroup("paper")}>
                   <div className="grid grid-cols-2 gap-2">
                     {PAPER_STOCKS.map((item) => (
-                      <button key={item.id} onClick={() => setStock(item.id)} className={`rounded-xl border px-2 py-2 text-left text-xs ${stock === item.id ? "border-[#3a322c] bg-[#efe6d8]" : ""}`}>{item.name}</button>
+                      <button key={item.id} onClick={() => setStock(item.id)} className={`choice ${stock === item.id ? "on" : ""}`}>{item.name}</button>
                     ))}
                   </div>
-                  <label className="mt-3 block text-xs">纹理强度 {texture.toFixed(2)}</label>
-                  <Slider min={0} max={1} step={0.05} value={[texture]} onValueChange={(value) => setTexture(Array.isArray(value) ? value[0] : value)} />
-                </Accordion>
-                <Accordion title="纸面布局" open={accordion.layout} onToggle={() => toggleAccordion("layout")}>
-                  <label className="block text-xs">间距 {Number(params.spacingMm)} mm</label>
-                  <Slider min={4} max={14} step={0.5} value={[Number(params.spacingMm)]} onValueChange={(value) => setParams({ ...params, spacingMm: Array.isArray(value) ? value[0] : value })} />
-                  <label className="mt-3 block text-xs">边距 {Number(params.marginMm)} mm</label>
-                  <Slider min={6} max={22} step={0.5} value={[Number(params.marginMm)]} onValueChange={(value) => setParams({ ...params, marginMm: Array.isArray(value) ? value[0] : value })} />
-                  {layout.split !== "full" && (
-                    <>
-                      <label className="mt-3 block text-xs">分栏比例 {Math.round(Number(params.splitRatio ?? (layout.split === "half" ? 0.5 : 0.32)) * 100)}%</label>
-                      <Slider min={0.18} max={0.62} step={0.01} value={[Number(params.splitRatio ?? (layout.split === "half" ? 0.5 : 0.32))]} onValueChange={(value) => setParams({ ...params, splitRatio: Array.isArray(value) ? value[0] : value })} />
-                    </>
-                  )}
-                  {(layout.split === "cornell" || layout.split === "mirror") && (
-                    <>
-                      <label className="mt-3 block text-xs">总结栏比例 {Math.round(Number(params.summaryRatio) * 100)}%</label>
-                      <Slider min={0.1} max={0.32} step={0.01} value={[Number(params.summaryRatio)]} onValueChange={(value) => setParams({ ...params, summaryRatio: Array.isArray(value) ? value[0] : value })} />
-                    </>
-                  )}
-                  <label className="mt-3 flex items-center gap-2 text-xs">{layout.ruling === "dot" ? "点颜色" : "线条颜色"} <input type="color" value={String(params.lineColor || theme.line)} onChange={(event) => setParams({ ...params, lineColor: event.target.value })} /></label>
-                  <label className="mt-3 block text-xs">线宽 {Number(params.lineWidth).toFixed(1)}</label>
-                  <Slider min={0.6} max={3} step={0.1} value={[Number(params.lineWidth)]} onValueChange={(value) => setParams({ ...params, lineWidth: Array.isArray(value) ? value[0] : value })} />
-                  <p className="mt-3 text-xs text-[#7a6d62]">线型</p>
-                  <div className="flex gap-1">
-                    {([["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]] as const).map(([id, name]) => (
-                      <button key={id} className={`rounded-full px-2 py-1 text-xs ${String(params.lineStyle || "solid") === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setParams({ ...params, lineStyle: id })}>{name}</button>
-                    ))}
-                  </div>
-                  <label className="mt-3 block text-xs">透明度 {Number(params.lineOpacity).toFixed(2)}</label>
-                  <Slider min={0.2} max={1} step={0.05} value={[Number(params.lineOpacity)]} onValueChange={(value) => setParams({ ...params, lineOpacity: Array.isArray(value) ? value[0] : value })} />
-                  <p className="mt-3 text-xs text-[#7a6d62]">点形</p>
-                  <div className="flex gap-1">
-                    {([["circle", "圆点"], ["cross", "十字"], ["square", "小方块"]] as const).map(([id, name]) => (
-                      <button key={id} className={`rounded-full px-2 py-1 text-xs ${String(params.dotShape || "circle") === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setParams({ ...params, dotShape: id })}>{name}</button>
-                    ))}
-                  </div>
-                  <div className="mt-3 flex items-center justify-between text-xs"><span>显示边框</span><Switch checked={params.borderOn !== false} onCheckedChange={(checked) => setParams({ ...params, borderOn: checked })} /></div>
-                  <label className="mt-3 block text-xs">边框大小 {Number(params.borderInsetMm ?? 6)} mm</label>
-                  <Slider min={2} max={16} step={0.5} value={[Number(params.borderInsetMm ?? 6)]} onValueChange={(value) => setParams({ ...params, borderInsetMm: Array.isArray(value) ? value[0] : value })} />
-                  <label className="mt-3 block text-xs">上边微调 {Number(params.borderTopMm ?? 0)} mm</label>
-                  <Slider min={-4} max={8} step={0.5} value={[Number(params.borderTopMm ?? 0)]} onValueChange={(value) => setParams({ ...params, borderTopMm: Array.isArray(value) ? value[0] : value })} />
-                  <label className="mt-3 block text-xs">右边微调 {Number(params.borderRightMm ?? 0)} mm</label>
-                  <Slider min={-4} max={8} step={0.5} value={[Number(params.borderRightMm ?? 0)]} onValueChange={(value) => setParams({ ...params, borderRightMm: Array.isArray(value) ? value[0] : value })} />
-                  <label className="mt-3 block text-xs">下边微调 {Number(params.borderBottomMm ?? 0)} mm</label>
-                  <Slider min={-4} max={8} step={0.5} value={[Number(params.borderBottomMm ?? 0)]} onValueChange={(value) => setParams({ ...params, borderBottomMm: Array.isArray(value) ? value[0] : value })} />
-                  <label className="mt-3 block text-xs">左边微调 {Number(params.borderLeftMm ?? 0)} mm</label>
-                  <Slider min={-4} max={8} step={0.5} value={[Number(params.borderLeftMm ?? 0)]} onValueChange={(value) => setParams({ ...params, borderLeftMm: Array.isArray(value) ? value[0] : value })} />
-                  <label className="mt-3 flex items-center gap-2 text-xs">边框颜色 <input type="color" value={String(params.borderColor || "#C4A48A")} onChange={(event) => setParams({ ...params, borderColor: event.target.value })} /></label>
-                  <label className="mt-3 block text-xs">边框粗细 {Number(params.borderWidth ?? 1.4).toFixed(1)}</label>
-                  <Slider min={0.6} max={4} step={0.1} value={[Number(params.borderWidth ?? 1.4)]} onValueChange={(value) => setParams({ ...params, borderWidth: Array.isArray(value) ? value[0] : value })} />
-                  <label className="mt-3 block text-xs">圆角半径 {Number(params.borderRadiusMm ?? 3.5).toFixed(1)} mm</label>
-                  <Slider min={0} max={12} step={0.5} value={[Number(params.borderRadiusMm ?? 3.5)]} onValueChange={(value) => setParams({ ...params, borderRadiusMm: Array.isArray(value) ? value[0] : value })} />
-                  <p className="mt-3 text-xs text-[#7a6d62]">边框线型</p>
-                  <div className="flex gap-1">
-                    {([["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]] as const).map(([id, name]) => (
-                      <button key={id} className={`rounded-full px-2 py-1 text-xs ${String(params.borderStyle || "solid") === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setParams({ ...params, borderStyle: id })}>{name}</button>
-                    ))}
-                  </div>
-                  <label className="mt-3 block text-xs">边框透明度 {Number(params.borderOpacity ?? 0.95).toFixed(2)}</label>
-                  <Slider min={0.2} max={1} step={0.05} value={[Number(params.borderOpacity ?? 0.95)]} onValueChange={(value) => setParams({ ...params, borderOpacity: Array.isArray(value) ? value[0] : value })} />
-                  <label className="mt-3 flex items-center gap-2 text-xs">分隔线颜色 <input type="color" value={String(params.splitColor || theme.accent)} onChange={(event) => setParams({ ...params, splitColor: event.target.value })} /></label>
-                  <label className="mt-3 block text-xs">分隔线粗细 {Number(params.splitWidth ?? 1.4).toFixed(1)}</label>
-                  <Slider min={0.6} max={4} step={0.1} value={[Number(params.splitWidth ?? 1.4)]} onValueChange={(value) => setParams({ ...params, splitWidth: Array.isArray(value) ? value[0] : value })} />
-                  <p className="mt-3 text-xs text-[#7a6d62]">分隔线线型</p>
-                  <div className="flex gap-1">
-                    {([["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]] as const).map(([id, name]) => (
-                      <button key={id} className={`rounded-full px-2 py-1 text-xs ${String(params.splitStyle || "solid") === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setParams({ ...params, splitStyle: id })}>{name}</button>
-                    ))}
-                  </div>
-                  <label className="mt-3 block text-xs">分隔线透明度 {Number(params.splitOpacity ?? 0.95).toFixed(2)}</label>
-                  <Slider min={0.2} max={1} step={0.05} value={[Number(params.splitOpacity ?? 0.95)]} onValueChange={(value) => setParams({ ...params, splitOpacity: Array.isArray(value) ? value[0] : value })} />
-                  <label className="mt-3 flex items-center gap-2 text-xs">总结栏线颜色 <input type="color" value={String(params.summaryColor || theme.accent)} onChange={(event) => setParams({ ...params, summaryColor: event.target.value })} /></label>
-                  <label className="mt-3 block text-xs">总结栏线粗细 {Number(params.summaryWidth ?? 1.4).toFixed(1)}</label>
-                  <Slider min={0.6} max={4} step={0.1} value={[Number(params.summaryWidth ?? 1.4)]} onValueChange={(value) => setParams({ ...params, summaryWidth: Array.isArray(value) ? value[0] : value })} />
-                  <p className="mt-3 text-xs text-[#7a6d62]">总结栏线线型</p>
-                  <div className="flex gap-1">
-                    {([["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]] as const).map(([id, name]) => (
-                      <button key={id} className={`rounded-full px-2 py-1 text-xs ${String(params.summaryStyle || "solid") === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setParams({ ...params, summaryStyle: id })}>{name}</button>
-                    ))}
-                  </div>
-                  <label className="mt-3 block text-xs">总结栏线透明度 {Number(params.summaryOpacity ?? 0.95).toFixed(2)}</label>
-                  <Slider min={0.2} max={1} step={0.05} value={[Number(params.summaryOpacity ?? 0.95)]} onValueChange={(value) => setParams({ ...params, summaryOpacity: Array.isArray(value) ? value[0] : value })} />
-                  <Button className="mt-3" size="sm" variant="outline" onClick={() => setParams(unifyLines(params, theme))}>全部线条统一</Button>
-                  <Button className="mt-3" size="sm" variant="outline" onClick={() => { setParams({ ...LAYOUT_DEFAULTS, splitRatio: layout.split === "half" ? 0.5 : 0.32 }); setTexture(0.4); }}>恢复默认</Button>
-                </Accordion>
-                <Accordion title="主题" open={accordion.theme} onToggle={() => toggleAccordion("theme")}>
+                  <SliderField label={`纹理强度 ${texture.toFixed(2)}`} min={0} max={1} step={0.05} value={texture} onChange={setTexture} />
+                  <SliderField label={`边距 ${Number(params.marginMm)} mm`} min={6} max={22} step={0.5} value={Number(params.marginMm)} onChange={(value) => setParams({ ...params, marginMm: value })} />
+                  {layout.ruling !== "blank" && <SliderField label={`间距 ${Number(params.spacingMm)} mm`} min={4} max={14} step={0.5} value={Number(params.spacingMm)} onChange={(value) => setParams({ ...params, spacingMm: value })} />}
+                  {layout.split !== "full" && <SliderField label={`分栏比例 ${Math.round(Number(params.splitRatio ?? (layout.split === "half" ? 0.5 : 0.32)) * 100)}%`} min={0.18} max={0.62} step={0.01} value={Number(params.splitRatio ?? (layout.split === "half" ? 0.5 : 0.32))} onChange={(value) => setParams({ ...params, splitRatio: value })} />}
+                  {(layout.split === "cornell" || layout.split === "mirror") && <SliderField label={`总结栏比例 ${Math.round(Number(params.summaryRatio) * 100)}%`} min={0.1} max={0.32} step={0.01} value={Number(params.summaryRatio)} onChange={(value) => setParams({ ...params, summaryRatio: value })} />}
+                </GroupCard>
+                {layout.ruling !== "blank" && (
+                  <GroupCard title="线条" open={groups.lines} onToggle={() => toggleGroup("lines")}>
+                    <ColorField label={layout.ruling === "dot" ? "点颜色" : "线条颜色"} value={String(params.lineColor || theme.line)} onChange={(value) => setParams({ ...params, lineColor: value })} />
+                    <SliderField label={`线宽 ${Number(params.lineWidth).toFixed(1)}`} min={0.6} max={3} step={0.1} value={Number(params.lineWidth)} onChange={(value) => setParams({ ...params, lineWidth: value })} />
+                    <ChoiceRow label="线型" value={String(params.lineStyle || "solid")} options={[["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]]} onChange={(value) => setParams({ ...params, lineStyle: value })} />
+                    <SliderField label={`透明度 ${Number(params.lineOpacity).toFixed(2)}`} min={0.2} max={1} step={0.05} value={Number(params.lineOpacity)} onChange={(value) => setParams({ ...params, lineOpacity: value })} />
+                    {layout.ruling === "dot" && <ChoiceRow label="点形" value={String(params.dotShape || "circle")} options={[["circle", "圆点"], ["cross", "十字"], ["square", "小方块"]]} onChange={(value) => setParams({ ...params, dotShape: value })} />}
+                  </GroupCard>
+                )}
+                <GroupCard title="边框" open={groups.border} onToggle={() => toggleGroup("border")}>
+                  <div className="switch-row"><span>显示边框</span><Switch checked={params.borderOn !== false} onCheckedChange={(checked) => setParams({ ...params, borderOn: checked })} /></div>
+                  <SliderField label={`边框大小 ${Number(params.borderInsetMm ?? 6)} mm`} min={2} max={16} step={0.5} value={Number(params.borderInsetMm ?? 6)} onChange={(value) => setParams({ ...params, borderInsetMm: value })} />
+                  <SliderField label={`上边微调 ${Number(params.borderTopMm ?? 0)} mm`} min={-4} max={8} step={0.5} value={Number(params.borderTopMm ?? 0)} onChange={(value) => setParams({ ...params, borderTopMm: value })} />
+                  <SliderField label={`右边微调 ${Number(params.borderRightMm ?? 0)} mm`} min={-4} max={8} step={0.5} value={Number(params.borderRightMm ?? 0)} onChange={(value) => setParams({ ...params, borderRightMm: value })} />
+                  <SliderField label={`下边微调 ${Number(params.borderBottomMm ?? 0)} mm`} min={-4} max={8} step={0.5} value={Number(params.borderBottomMm ?? 0)} onChange={(value) => setParams({ ...params, borderBottomMm: value })} />
+                  <SliderField label={`左边微调 ${Number(params.borderLeftMm ?? 0)} mm`} min={-4} max={8} step={0.5} value={Number(params.borderLeftMm ?? 0)} onChange={(value) => setParams({ ...params, borderLeftMm: value })} />
+                  <ColorField label="边框颜色" value={String(params.borderColor || "#C4A48A")} onChange={(value) => setParams({ ...params, borderColor: value })} />
+                  <SliderField label={`边框粗细 ${Number(params.borderWidth ?? 1.4).toFixed(1)}`} min={0.6} max={4} step={0.1} value={Number(params.borderWidth ?? 1.4)} onChange={(value) => setParams({ ...params, borderWidth: value })} />
+                  <SliderField label={`圆角半径 ${Number(params.borderRadiusMm ?? 3.5).toFixed(1)} mm`} min={0} max={12} step={0.5} value={Number(params.borderRadiusMm ?? 3.5)} onChange={(value) => setParams({ ...params, borderRadiusMm: value })} />
+                  <ChoiceRow label="边框线型" value={String(params.borderStyle || "solid")} options={[["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]]} onChange={(value) => setParams({ ...params, borderStyle: value })} />
+                  <SliderField label={`边框透明度 ${Number(params.borderOpacity ?? 0.95).toFixed(2)}`} min={0.2} max={1} step={0.05} value={Number(params.borderOpacity ?? 0.95)} onChange={(value) => setParams({ ...params, borderOpacity: value })} />
+                </GroupCard>
+                {layout.split !== "full" && (
+                  <GroupCard title="分隔线" open={groups.dividers} onToggle={() => toggleGroup("dividers")}>
+                    <ColorField label="分隔线颜色" value={String(params.splitColor || theme.accent)} onChange={(value) => setParams({ ...params, splitColor: value })} />
+                    <SliderField label={`分隔线粗细 ${Number(params.splitWidth ?? 1.4).toFixed(1)}`} min={0.6} max={4} step={0.1} value={Number(params.splitWidth ?? 1.4)} onChange={(value) => setParams({ ...params, splitWidth: value })} />
+                    <ChoiceRow label="分隔线线型" value={String(params.splitStyle || "solid")} options={[["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]]} onChange={(value) => setParams({ ...params, splitStyle: value })} />
+                    <SliderField label={`分隔线透明度 ${Number(params.splitOpacity ?? 0.95).toFixed(2)}`} min={0.2} max={1} step={0.05} value={Number(params.splitOpacity ?? 0.95)} onChange={(value) => setParams({ ...params, splitOpacity: value })} />
+                    {(layout.split === "cornell" || layout.split === "mirror") && (
+                      <>
+                        <ColorField label="总结栏线颜色" value={String(params.summaryColor || theme.accent)} onChange={(value) => setParams({ ...params, summaryColor: value })} />
+                        <SliderField label={`总结栏线粗细 ${Number(params.summaryWidth ?? 1.4).toFixed(1)}`} min={0.6} max={4} step={0.1} value={Number(params.summaryWidth ?? 1.4)} onChange={(value) => setParams({ ...params, summaryWidth: value })} />
+                        <ChoiceRow label="总结栏线线型" value={String(params.summaryStyle || "solid")} options={[["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]]} onChange={(value) => setParams({ ...params, summaryStyle: value })} />
+                        <SliderField label={`总结栏线透明度 ${Number(params.summaryOpacity ?? 0.95).toFixed(2)}`} min={0.2} max={1} step={0.05} value={Number(params.summaryOpacity ?? 0.95)} onChange={(value) => setParams({ ...params, summaryOpacity: value })} />
+                      </>
+                    )}
+                    <Button className="mt-2" size="sm" variant="outline" onClick={() => setParams(unifyLines(params, theme))}>全部线条统一</Button>
+                  </GroupCard>
+                )}
+                <GroupCard title="填充" open={groups.fill || Boolean(selectedRegion)} onToggle={() => toggleGroup("fill")}>
+                  <p className="ctrl-note">点纸面上的区域，就可以给这一块填色、纹理或图片。每款纸型的填充分开保存。</p>
+                </GroupCard>
+                <GroupCard title="主题" open={groups.theme} onToggle={() => toggleGroup("theme")}>
                   <div className="grid grid-cols-1 gap-2">
                     {THEMES.map((item) => (
-                      <button key={item.id} onClick={() => { setThemeId(item.id); setCustomTheme(null); }} className={`rounded-xl border px-3 py-2 text-left text-sm ${theme.id === item.id ? "border-[#3a322c]" : "border-[#e3d7c8]"}`}>{item.name}</button>
+                      <button key={item.id} onClick={() => { setThemeId(item.id); setCustomTheme(null); }} className={`choice ${theme.id === item.id ? "on" : ""}`}>{item.name}</button>
                     ))}
                   </div>
                   <div className="mt-2 flex gap-2">
@@ -1013,12 +1196,13 @@ export default function App() {
                         const { importTheme } = await import("@goodpaper/core");
                         setCustomTheme(importTheme(raw));
                         if (parsed.fills) setFills(parsed.fills);
-                        if (parsed.layoutParams) setParams({ ...LAYOUT_DEFAULTS, ...parsed.layoutParams });
+                        if (parsed.layoutParams) setParams({ ...defaultParams(layoutId), ...parsed.layoutParams });
                       }} />
                     </label>
                   </div>
-                </Accordion>
-                <Button variant="secondary" onClick={saveCurrent}>收藏这套</Button>
+                </GroupCard>
+                <Button size="sm" variant="outline" onClick={() => { setParams(defaultParams(layoutId)); setTexture(0.4); setFills({}); }}>恢复默认</Button>
+                <Button className="mt-2" variant="secondary" onClick={saveCurrent}>收藏这套</Button>
               </>
             )}
           </aside>
@@ -1162,21 +1346,123 @@ function readSaved(): SavedConfig[] {
   }
 }
 
-function readAccordion(): AccordionState {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(ACCORDION_KEY) || "") as Partial<AccordionState>;
-    return { stock: Boolean(parsed.stock), layout: parsed.layout !== false, theme: Boolean(parsed.theme) };
-  } catch {
-    return { stock: false, layout: true, theme: false };
-  }
+function renderSheetPage(spec: ReturnType<typeof pageSpec>, theme: Theme, config: SheetConfig) {
+  const page = createPage(spec, theme);
+  const stockInfo = getStock(config.stock);
+  page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: stockInfo.color });
+  page.ops.push({ t: "texture", kind: config.stock, intensity: config.texture, seed: 17 });
+  drawLayout(page, config.layoutId, config.params, config.fills);
+  drawPageBorder(page, config.params);
+  [...config.textBoxes.map((item) => ({ z: item.z, draw: () => drawTextBox(page, item) })), ...config.stickers.map((item) => ({ z: item.z, draw: () => page.image({ t: "image", src: item.src, x: item.x, y: item.y, w: item.w, h: item.h, rotation: item.rotation }) })), ...config.shapes.map((item) => ({ z: item.z, draw: () => drawShape(page, item) }))]
+    .sort((a, b) => a.z - b.z)
+    .forEach((item) => item.draw());
+  return finishPage(config.layoutId, getLayout(config.layoutId).name, page, theme.paper);
 }
 
-function readSheet(): { params?: Record<string, ParamValue>; stock?: PaperStockId; texture?: number; fills?: Record<string, RegionFill> } {
-  try {
-    return JSON.parse(localStorage.getItem(SHEET_KEY) || "{}") as { params?: Record<string, ParamValue>; stock?: PaperStockId; texture?: number; fills?: Record<string, RegionFill> };
-  } catch {
-    return {};
-  }
+function coverOptions(title: string, subtitle: string, owner: string, bandText: string, spineColor: string, coverLayout: "illustration" | "painting", coverImage: string, coverImageBottom: string, book: BookEntry[]) {
+  return {
+    title,
+    subtitle,
+    owner,
+    bandText,
+    spineColor,
+    coverLayout,
+    coverImage,
+    coverImageBottom,
+    contents: book.filter((entry) => entry.kind === "inner").map((entry) => ({ label: bookLabel(entry, getLayout(entry.config.layoutId).name), targetPage: 0 })),
+  };
+}
+
+function BookThumb(props: {
+  entry: BookEntry;
+  theme: Theme;
+  spec: ReturnType<typeof pageSpec>;
+  title: string;
+  subtitle: string;
+  owner: string;
+  bandText: string;
+  spineColor: string;
+  coverLayout: "illustration" | "painting";
+  coverImage: string;
+  coverImageBottom: string;
+  seriesName: string;
+  book: BookEntry[];
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const model = props.entry.kind === "cover"
+      ? buildCoverPage(props.spec, props.theme, coverOptions(props.title, props.subtitle, props.owner, props.bandText, props.spineColor, props.coverLayout, props.coverImage, props.coverImageBottom, props.book))
+      : props.entry.kind === "back"
+        ? buildBackPage(props.spec, props.theme, { title: props.title, seriesName: props.seriesName, coverImageBottom: props.coverImageBottom })
+        : renderSheetPage(props.spec, themeForStock(props.theme, props.entry.config.stock), props.entry.config);
+    canvas.width = 90;
+    canvas.height = 120;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const scale = Math.min(90 / model.width, 120 / model.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    void paintPage(ctx, model, FONT_MAP, loadImage);
+  }, [props.entry, props.theme, props.spec, props.title, props.coverImage, props.coverImageBottom, props.book]);
+  return <canvas ref={ref} className="book-thumb" />;
+}
+
+function GroupCard({ title, open, onToggle, children }: { title: string; open: boolean; onToggle: () => void; children: React.ReactNode }) {
+  return (
+    <section className="group-card">
+      <button className="accordion-title" onClick={onToggle} aria-expanded={open}>
+        <span>{title}</span>
+        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && <div className="group-body">{children}</div>}
+    </section>
+  );
+}
+
+function SliderField({ label, min, max, step, value, onChange }: { label: string; min: number; max: number; step: number; value: number; onChange: (value: number) => void }) {
+  return (
+    <label className="ctrl">
+      <span className="ctrl-label">{label}</span>
+      <Slider min={min} max={max} step={step} value={[value]} onValueChange={(next) => onChange(Array.isArray(next) ? next[0] : next)} />
+    </label>
+  );
+}
+
+function ChoiceRow({ label, value, options, onChange }: { label: string; value: string; options: [string, string][]; onChange: (value: string) => void }) {
+  return (
+    <div className="ctrl">
+      <span className="ctrl-label">{label}</span>
+      <div className="choice-row">
+        {options.map(([id, name]) => <button key={id} className={`chip ${value === id ? "on" : ""}`} onClick={() => onChange(id)}>{name}</button>)}
+      </div>
+    </div>
+  );
+}
+
+function ColorField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const hex = value.startsWith("#") ? value : "#C4A48A";
+  return (
+    <div className="ctrl color-field">
+      <span className="ctrl-label">{label}</span>
+      <button type="button" className="color-trigger" onClick={() => setOpen((current) => !current)}>
+        <i style={{ background: hex }} />
+        <span>{hex.toUpperCase()}</span>
+      </button>
+      {open && (
+        <div className="color-pop">
+          <input type="color" value={hex} onChange={(event) => onChange(event.target.value)} />
+          <input className="field" value={hex} onChange={(event) => { if (/^#[0-9a-fA-F]{6}$/.test(event.target.value)) onChange(event.target.value); }} />
+          <div className="swatch-row">
+            {["#C4A48A", "#8A9A72", "#C46B7A", "#5E7F8C", "#E7C7B4", "#6E8B74"].map((color) => (
+              <button key={color} type="button" className="swatch" style={{ background: color }} onClick={() => onChange(color)} aria-label={color} />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function hitBorder(point: { x: number; y: number }, box: { x: number; y: number; w: number; h: number }, slop: number) {
@@ -1227,18 +1513,6 @@ async function originalImage(src: string) {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-function Accordion({ title, open, onToggle, children }: { title: string; open: boolean; onToggle: () => void; children: React.ReactNode }) {
-  return (
-    <div className="mb-3">
-      <button className="accordion-title" onClick={onToggle} aria-expanded={open}>
-        <span>{title}</span>
-        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
-      </button>
-      {open && <div className="mt-2">{children}</div>}
-    </div>
-  );
-}
-
 function LinePanel({ line, params, themeAccent, onChange, onUnify, onClose }: {
   line: LineId;
   params: Record<string, ParamValue>;
@@ -1255,17 +1529,10 @@ function LinePanel({ line, params, themeAccent, onChange, onUnify, onClose }: {
   const fallback = line === "border" ? "#C4A48A" : themeAccent;
   return (
     <Field label={line === "border" ? "边框线" : line === "summary" ? "总结栏线" : "分隔线"}>
-      <label className="flex items-center gap-2 text-xs">{label} <input type="color" value={String(params[colorKey] || fallback)} onChange={(event) => onChange({ ...params, [colorKey]: event.target.value })} /></label>
-      <label className="mt-3 block text-xs">粗细 {Number(params[widthKey] ?? 1.4).toFixed(1)}</label>
-      <Slider min={0.6} max={4} step={0.1} value={[Number(params[widthKey] ?? 1.4)]} onValueChange={(value) => onChange({ ...params, [widthKey]: Array.isArray(value) ? value[0] : value })} />
-      <p className="mt-3 text-xs text-[#7a6d62]">线型</p>
-      <div className="flex gap-1">
-        {([["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]] as const).map(([id, name]) => (
-          <button key={id} className={`rounded-full px-2 py-1 text-xs ${String(params[styleKey] || "solid") === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => onChange({ ...params, [styleKey]: id })}>{name}</button>
-        ))}
-      </div>
-      <label className="mt-3 block text-xs">透明度 {Number(params[opacityKey] ?? 0.95).toFixed(2)}</label>
-      <Slider min={0.2} max={1} step={0.05} value={[Number(params[opacityKey] ?? 0.95)]} onValueChange={(value) => onChange({ ...params, [opacityKey]: Array.isArray(value) ? value[0] : value })} />
+      <ColorField label={label} value={String(params[colorKey] || fallback)} onChange={(value) => onChange({ ...params, [colorKey]: value })} />
+      <SliderField label={`粗细 ${Number(params[widthKey] ?? 1.4).toFixed(1)}`} min={0.6} max={4} step={0.1} value={Number(params[widthKey] ?? 1.4)} onChange={(value) => onChange({ ...params, [widthKey]: value })} />
+      <ChoiceRow label="线型" value={String(params[styleKey] || "solid")} options={[["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]]} onChange={(value) => onChange({ ...params, [styleKey]: value })} />
+      <SliderField label={`透明度 ${Number(params[opacityKey] ?? 0.95).toFixed(2)}`} min={0.2} max={1} step={0.05} value={Number(params[opacityKey] ?? 0.95)} onChange={(value) => onChange({ ...params, [opacityKey]: value })} />
       <div className="mt-3 flex gap-2">
         <Button size="sm" variant="outline" onClick={onUnify}>全部线条统一</Button>
         <Button size="sm" variant="ghost" onClick={onClose}>取消选中</Button>
@@ -1291,7 +1558,7 @@ function RegionPanel({ name, fill, onChange, onCopy, onClose }: {
         ))}
       </div>
       {fill.kind === "color" && (
-        <label className="mt-3 flex items-center gap-2 text-xs">颜色 <input type="color" value={fill.color} onChange={(event) => onChange({ ...fill, color: event.target.value })} /></label>
+        <ColorField label="填充颜色" value={fill.color} onChange={(value) => onChange({ ...fill, color: value })} />
       )}
       {fill.kind === "texture" && (
         <div className="mt-3 grid grid-cols-2 gap-1">

@@ -14,6 +14,7 @@ export * from "./shapes";
 export * from "./variants";
 export * from "./layouts";
 export * from "./textbox";
+export * from "./assemble";
 
 export const CATEGORIES = [
   { id: "study", name: "日常学习", blurb: "康奈尔、错题和课堂笔记" },

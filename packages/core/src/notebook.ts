@@ -164,7 +164,7 @@ function push(state: BuildState, page: PageModel) {
 
 function chrome(state: BuildState, title: string, active: string) {
   const page = createPage(state.spec, state.theme);
-  const tabW = page.mm(11);
+  const tabW = page.mm(16);
   page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: state.theme.paper });
   page.text({
     t: "text",
@@ -208,7 +208,7 @@ function chrome(state: BuildState, title: string, active: string) {
       x: x + tabW / 2,
       y: y + tabH / 2 - page.mm(1.6),
       text: section.label,
-      size: page.mm(2.8),
+      size: page.mm(3.1),
       color: on ? state.theme.paper : state.theme.tabInk,
       font: "sans",
       weight: 600,
@@ -388,7 +388,7 @@ function drawMonth(state: BuildState, month: number, weeks: ReturnType<typeof we
   const top = page.mm(24);
   const gridW = contentRight - left;
   const cellW = gridW / 7;
-  const cellH = page.mm(16);
+  const cellH = Math.min(page.mm(18), (page.height - top - page.mm(52)) / 6);
   labels.forEach((label, i) => {
     page.rect({
       t: "rect",

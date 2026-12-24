@@ -34,7 +34,20 @@ async function paintOp(
   height = 0,
 ) {
   if (op.t === "texture") {
-    paintTexture(ctx, width, height, op.kind, op.intensity, op.seed);
+    ctx.save();
+    if (op.w != null && op.h != null) {
+      ctx.beginPath();
+      ctx.rect(op.x ?? 0, op.y ?? 0, op.w, op.h);
+      ctx.clip();
+    }
+    if (op.opacity != null) ctx.globalAlpha = op.opacity;
+    if (op.w != null && op.h != null) {
+      ctx.translate(op.x ?? 0, op.y ?? 0);
+      paintTexture(ctx, op.w, op.h, op.kind, op.intensity, op.seed, op.patternOnly);
+    } else {
+      paintTexture(ctx, width, height, op.kind, op.intensity, op.seed, op.patternOnly);
+    }
+    ctx.restore();
     return;
   }
   ctx.save();
@@ -48,6 +61,7 @@ async function paintOp(
     if (op.stroke) {
       ctx.strokeStyle = op.stroke;
       ctx.lineWidth = op.sw ?? 1;
+      if (op.dash) ctx.setLineDash(op.dash);
       ctx.stroke();
     }
     ctx.restore();
@@ -123,10 +137,32 @@ async function paintOp(
   if (op.t === "image" && loadImage) {
     const image = await loadImage(op.src);
     ctx.save();
-    ctx.translate(op.x + op.w / 2, op.y + op.h / 2);
-    ctx.rotate((op.rotation * Math.PI) / 180);
+    if (op.clip) {
+      ctx.beginPath();
+      ctx.rect(op.x, op.y, op.w, op.h);
+      ctx.clip();
+    }
     if (op.opacity != null) ctx.globalAlpha = op.opacity;
-    ctx.drawImage(image, -op.w / 2, -op.h / 2, op.w, op.h);
+    const source = image as CanvasImageSource & { width: number; height: number };
+    const fit = op.fit ?? "stretch";
+    if (fit === "tile") {
+      const tileW = Math.max(8, source.width || op.w);
+      const tileH = Math.max(8, source.height || op.h);
+      for (let y = op.y; y < op.y + op.h; y += tileH) {
+        for (let x = op.x; x < op.x + op.w; x += tileW) ctx.drawImage(image, x, y, tileW, tileH);
+      }
+    } else if (fit === "cover" || fit === "center") {
+      const iw = source.width || op.w;
+      const ih = source.height || op.h;
+      const scale = fit === "cover" ? Math.max(op.w / iw, op.h / ih) : Math.min(1, op.w / iw, op.h / ih);
+      const dw = iw * scale;
+      const dh = ih * scale;
+      ctx.drawImage(image, op.x + (op.w - dw) / 2, op.y + (op.h - dh) / 2, dw, dh);
+    } else {
+      ctx.translate(op.x + op.w / 2, op.y + op.h / 2);
+      ctx.rotate((op.rotation * Math.PI) / 180);
+      ctx.drawImage(image, -op.w / 2, -op.h / 2, op.w, op.h);
+    }
     ctx.restore();
   }
   ctx.restore();

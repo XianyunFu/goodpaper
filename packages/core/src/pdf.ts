@@ -1,5 +1,5 @@
 import fontkit from "@pdf-lib/fontkit";
-import { PDFDocument, degrees, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { PDFDocument, clip, degrees, endPath, popGraphicsState, pushGraphicsState, rectangle, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
 import { pxToPt } from "./devices";
 import { paintTexture } from "./texture";
 import type { DrawOp, FontPack, PageModel } from "./types";
@@ -10,6 +10,7 @@ export interface PdfExportOptions {
   fonts: FontPack;
   title: string;
   rasterize: (src: string, width: number, height: number) => Promise<Uint8Array>;
+  originalImage?: (src: string) => Promise<Uint8Array>;
 }
 
 export async function exportPdf(options: PdfExportOptions): Promise<Uint8Array> {
@@ -25,7 +26,7 @@ export async function exportPdf(options: PdfExportOptions): Promise<Uint8Array> 
   }
 
   const pdfPages: PDFPage[] = [];
-  const textures = new Map<string, Awaited<ReturnType<PDFDocument["embedJpg"]>>>();
+  const textures = new Map<string, PDFImage>();
   const images = new Map<string, Awaited<ReturnType<PDFDocument["embedJpg"]>> | Awaited<ReturnType<PDFDocument["embedPng"]>>>();
   for (const page of options.pages) {
     const width = pxToPt(page.width, options.dpi);
@@ -40,7 +41,7 @@ export async function exportPdf(options: PdfExportOptions): Promise<Uint8Array> 
       color: hex(page.background),
     });
     for (const op of page.ops) {
-      await drawOp(doc, pdfPage, op, options.dpi, page.height, embedded, options.rasterize, textures, images);
+      await drawOp(doc, pdfPage, op, options.dpi, page.height, embedded, options.rasterize, options.originalImage, textures, images);
     }
   }
 
@@ -82,37 +83,50 @@ async function drawOp(
   pageHeightPx: number,
   fonts: Record<string, PDFFont>,
   rasterize: PdfExportOptions["rasterize"],
-  textures: Map<string, Awaited<ReturnType<PDFDocument["embedJpg"]>>>,
-  images: Map<string, Awaited<ReturnType<PDFDocument["embedJpg"]>> | Awaited<ReturnType<PDFDocument["embedPng"]>>>,
+  originalImage: PdfExportOptions["originalImage"],
+  textures: Map<string, PDFImage>,
+  images: Map<string, PDFImage>,
 ) {
   const X = (px: number) => pxToPt(px, dpi);
   const Y = (px: number) => pxToPt(pageHeightPx - px, dpi);
 
   if (op.t === "texture") {
+    const region = op.w != null && op.h != null;
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(2, Math.round(page.getWidth() / (72 / dpi) / 2));
-    canvas.height = Math.max(2, Math.round(pageHeightPx / 2));
+    canvas.width = Math.max(2, Math.round(region ? op.w! : page.getWidth() / (72 / dpi) / 2));
+    canvas.height = Math.max(2, Math.round(region ? op.h! : pageHeightPx / 2));
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("无法绘制纸纹");
-    paintTexture(ctx, canvas.width, canvas.height, op.kind, op.intensity, op.seed);
-    const key = `${op.kind}:${op.intensity}:${op.seed}:${canvas.width}x${canvas.height}`;
+    paintTexture(ctx, canvas.width, canvas.height, op.kind, op.intensity, op.seed, op.patternOnly);
+    const key = `${op.kind}:${op.intensity}:${op.seed}:${op.patternOnly ? 1 : 0}:${canvas.width}x${canvas.height}`;
     let image = textures.get(key);
     if (!image) {
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.62));
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, region ? "image/png" : "image/jpeg", region ? undefined : 0.62));
       if (!blob) throw new Error("纸纹导出失败");
-      image = await doc.embedJpg(new Uint8Array(await blob.arrayBuffer()));
+      image = region
+        ? await doc.embedPng(new Uint8Array(await blob.arrayBuffer()))
+        : await doc.embedJpg(new Uint8Array(await blob.arrayBuffer()));
       textures.set(key, image);
     }
-    page.drawImage(image, { x: 0, y: 0, width: page.getWidth(), height: page.getHeight() });
+    page.drawImage(image, {
+      x: region ? X(op.x ?? 0) : 0,
+      y: region ? Y((op.y ?? 0) + (op.h ?? 0)) : 0,
+      width: region ? X(op.w!) : page.getWidth(),
+      height: region ? X(op.h!) : page.getHeight(),
+      opacity: op.opacity,
+    });
     return;
   }
   if (op.t === "rect" && (op.r ?? 0) > 0) {
     const r = Math.min(op.r ?? 0, op.w / 2, op.h / 2);
-    const path = roundedPath(X(op.x), Y(op.y + op.h), X(op.w), X(op.h), X(r));
+    const path = roundedPath(0, 0, X(op.w), X(op.h), X(r));
     page.drawSvgPath(path, {
+      x: X(op.x),
+      y: Y(op.y),
       color: op.fill ? hex(op.fill) : undefined,
       borderColor: op.stroke ? hex(op.stroke) : undefined,
       borderWidth: op.stroke ? X(op.sw ?? 1) : undefined,
+      borderDashArray: op.dash?.map((value) => X(value)),
       opacity: op.opacity,
       borderOpacity: op.opacity,
     });
@@ -127,6 +141,7 @@ async function drawOp(
       color: op.fill ? hex(op.fill) : undefined,
       borderColor: op.stroke ? hex(op.stroke) : undefined,
       borderWidth: op.stroke ? X(op.sw ?? 1) : undefined,
+      borderDashArray: op.dash?.map((value) => X(value)),
       opacity: op.opacity,
       borderOpacity: op.opacity,
     });
@@ -190,21 +205,49 @@ async function drawOp(
     return;
   }
   if (op.t === "image") {
-    const key = `${op.src}:${Math.round(op.w)}x${Math.round(op.h)}`;
+    const fit = op.fit ?? "stretch";
+    const key = fit === "stretch" && !originalImage ? `${op.src}:${Math.round(op.w)}x${Math.round(op.h)}` : `orig:${op.src}`;
     let image = images.get(key);
     if (!image) {
-      const bytes = await rasterize(op.src, Math.max(2, Math.round(op.w)), Math.max(2, Math.round(op.h)));
+      const bytes = originalImage
+        ? await originalImage(op.src)
+        : await rasterize(op.src, Math.max(2, Math.round(op.w)), Math.max(2, Math.round(op.h)));
       image = bytes[0] === 0xff && bytes[1] === 0xd8 ? await doc.embedJpg(bytes) : await doc.embedPng(bytes);
       images.set(key, image);
     }
-    page.drawImage(image, {
-      x: X(op.x),
-      y: Y(op.y + op.h),
-      width: X(op.w),
-      height: X(op.h),
-      rotate: degrees(-op.rotation),
-      opacity: op.opacity,
-    });
+    if (op.clip || fit !== "stretch") {
+      page.pushOperators(pushGraphicsState(), rectangle(X(op.x), Y(op.y + op.h), X(op.w), X(op.h)), clip(), endPath());
+    }
+    if (fit === "tile") {
+      const tileW = X(image.width);
+      const tileH = X(image.height);
+      for (let y = op.y; y < op.y + op.h; y += image.height) {
+        for (let x = op.x; x < op.x + op.w; x += image.width) {
+          page.drawImage(image, { x: X(x), y: Y(y + image.height), width: tileW, height: tileH, opacity: op.opacity });
+        }
+      }
+    } else if (fit === "cover" || fit === "center") {
+      const scale = fit === "cover" ? Math.max(op.w / image.width, op.h / image.height) : Math.min(1, op.w / image.width, op.h / image.height);
+      const dw = image.width * scale;
+      const dh = image.height * scale;
+      page.drawImage(image, {
+        x: X(op.x + (op.w - dw) / 2),
+        y: Y(op.y + (op.h - dh) / 2 + dh),
+        width: X(dw),
+        height: X(dh),
+        opacity: op.opacity,
+      });
+    } else {
+      page.drawImage(image, {
+        x: X(op.x),
+        y: Y(op.y + op.h),
+        width: X(op.w),
+        height: X(op.h),
+        rotate: degrees(-op.rotation),
+        opacity: op.opacity,
+      });
+    }
+    if (op.clip || fit !== "stretch") page.pushOperators(popGraphicsState());
   }
 }
 

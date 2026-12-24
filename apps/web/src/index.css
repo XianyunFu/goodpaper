@@ -213,6 +213,20 @@ html[data-theme="dark"] .bg-secondary {
 }
 .inspector { border-right: 0; border-left: 1px solid #e3d7c8; }
 .panel-title { font-family: "Noto Serif SC", serif; margin-bottom: 8px; }
+.accordion-title {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-family: "Noto Serif SC", serif;
+  font-size: 14px;
+  letter-spacing: 0.16em;
+  color: #5c5148;
+  cursor: pointer;
+}
 .thumb-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 16px; }
 .thumb { border: 1px solid #e3d7c8; border-radius: 12px; padding: 6px; background: #fff; text-align: left; }
 .thumb.active { border-color: #3a322c; background: #efe6d8; }

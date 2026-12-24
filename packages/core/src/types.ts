@@ -43,8 +43,21 @@ export interface Theme {
 
 export type ParamValue = number | string | boolean;
 export type PaperStockId = "white" | "ivory" | "cream" | "kraft" | "watercolor" | "laid" | "recycled" | "dark";
+export type FillTextureId = PaperStockId | "check" | "dots";
 export type LineStyle = "solid" | "dashed" | "dotted";
 export type DotShape = "circle" | "cross" | "square";
+export type ImageFit = "cover" | "tile" | "center";
+export type FillKind = "none" | "color" | "texture" | "image";
+
+export interface RegionFill {
+  kind: FillKind;
+  color: string;
+  opacity: number;
+  texture: FillTextureId;
+  textureIntensity: number;
+  imageSrc: string;
+  imageFit: ImageFit;
+}
 
 export interface ParamField {
   key: string;
@@ -88,10 +101,10 @@ export interface LinkArea {
 }
 
 export type DrawOp =
-  | { t: "rect"; x: number; y: number; w: number; h: number; fill?: string; stroke?: string; sw?: number; r?: number; opacity?: number }
+  | { t: "rect"; x: number; y: number; w: number; h: number; fill?: string; stroke?: string; sw?: number; r?: number; opacity?: number; dash?: number[] }
   | { t: "line"; x1: number; y1: number; x2: number; y2: number; color: string; sw: number; dash?: number[]; opacity?: number }
   | { t: "circle"; x: number; y: number; r: number; fill?: string; stroke?: string; sw?: number; opacity?: number }
-  | { t: "texture"; kind: PaperStockId; intensity: number; seed: number }
+  | { t: "texture"; kind: FillTextureId; intensity: number; seed: number; x?: number; y?: number; w?: number; h?: number; opacity?: number; patternOnly?: boolean }
   | {
       t: "text";
       x: number;
@@ -108,7 +121,7 @@ export type DrawOp =
       rotation?: number;
       boxId?: string;
     }
-  | { t: "image"; src: string; x: number; y: number; w: number; h: number; rotation: number; opacity?: number }
+  | { t: "image"; src: string; x: number; y: number; w: number; h: number; rotation: number; opacity?: number; fit?: ImageFit | "stretch"; clip?: boolean }
   | { t: "poly"; points: { x: number; y: number }[]; fill?: string; stroke?: string; sw?: number; opacity?: number };
 
 export interface PageModel {

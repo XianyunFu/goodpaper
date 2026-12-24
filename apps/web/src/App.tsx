@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   DEVICES,
+  EMPTY_FILL,
+  FILL_TEXTURES,
   LAYOUT_DEFAULTS,
   LAYOUTS,
   PAPER_STOCKS,
   SHAPE_LIBRARY,
   THEMES,
+  borderBox,
   buildNotebook,
   createPage,
   drawLayout,
   drawLayoutInBox,
+  drawPageBorder,
   drawShape,
   drawTextBox,
   exportFilename,
@@ -20,13 +24,17 @@ import {
   getTheme,
   indexCells,
   layoutGuides,
+  layoutRegions,
   pageSpec,
   pageToPngBlob,
   paintPage,
   themeForStock,
+  type FillKind,
+  type ImageFit,
   type Orientation,
   type PaperStockId,
   type ParamValue,
+  type RegionFill,
   type ShapeKind,
   type ShapePlacement,
   type StickerPlacement,
@@ -67,6 +75,10 @@ interface StickerItem {
 }
 
 const SAVE_KEY = "goodpaper.saved.v2";
+const ACCORDION_KEY = "goodpaper.accordion.v1";
+const SHEET_KEY = "goodpaper.sheet.v5";
+type LineId = "split" | "summary" | "border";
+type AccordionState = { stock: boolean; layout: boolean; theme: boolean };
 const FONT_MAP = {
   sans: '"Noto Sans SC", sans-serif',
   serif: '"Noto Serif SC", serif',
@@ -85,9 +97,13 @@ export default function App() {
   const [themeId, setThemeId] = useState("cream");
   const [customTheme, setCustomTheme] = useState<Theme | null>(null);
   const [layoutId, setLayoutId] = useState("grid-full");
-  const [params, setParams] = useState<Record<string, ParamValue>>({ ...LAYOUT_DEFAULTS, splitRatio: 0.5 });
-  const [stock, setStock] = useState<PaperStockId>("cream");
-  const [texture, setTexture] = useState(0.4);
+  const [params, setParams] = useState<Record<string, ParamValue>>(() => ({ ...LAYOUT_DEFAULTS, splitRatio: 0.5, ...(readSheet().params ?? {}) }));
+  const [stock, setStock] = useState<PaperStockId>(() => readSheet().stock ?? "cream");
+  const [texture, setTexture] = useState(() => readSheet().texture ?? 0.4);
+  const [fills, setFills] = useState<Record<string, RegionFill>>(() => readSheet().fills ?? {});
+  const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
+  const [selectedLine, setSelectedLine] = useState<LineId | null>(null);
+  const [accordion, setAccordion] = useState<AccordionState>(() => readAccordion());
   const [textBoxes, setTextBoxes] = useState<TextBox[]>([]);
   const [editingBox, setEditingBox] = useState<string | null>(null);
   const [customFonts, setCustomFonts] = useState<Record<string, ArrayBuffer>>({});
@@ -159,12 +175,13 @@ export default function App() {
     const stockInfo = getStock(stock);
     page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: stockInfo.color });
     page.ops.push({ t: "texture", kind: stock, intensity: texture, seed: 17 });
-    drawLayout(page, layoutId, params);
+    drawLayout(page, layoutId, params, fills);
+    drawPageBorder(page, params);
     [...textBoxes.map((item) => ({ z: item.z, draw: () => drawTextBox(page, item) })), ...stickers.map((item) => ({ z: item.z, draw: () => page.image({ t: "image", src: item.src, x: item.x, y: item.y, w: item.w, h: item.h, rotation: item.rotation }) })), ...shapes.map((item) => ({ z: item.z, draw: () => drawShape(page, item) }))]
       .sort((a, b) => a.z - b.z)
       .forEach((item) => item.draw());
     return [finishPage("sheet", layout.name, page, theme.paper)];
-  }, [mode, picking, spec, theme, year, dated, title, owner, stock, texture, coverLayout, coverImage, coverImageBottom, subtitle, bandText, spineColor, logoSrc, logoSize, chapterName, seriesName, headerAlign, layoutId, params, textBoxes, stickers, shapes, layout.name]);
+  }, [mode, picking, spec, theme, year, dated, title, owner, stock, texture, coverLayout, coverImage, coverImageBottom, subtitle, bandText, spineColor, logoSrc, logoSize, chapterName, seriesName, headerAlign, layoutId, params, fills, textBoxes, stickers, shapes, layout.name]);
 
   const current = pages[Math.min(pageIndex, pages.length - 1)] ?? pages[0];
   const selectedBox = textBoxes.find((item) => item.id === selected);
@@ -187,6 +204,18 @@ export default function App() {
     setSelected(null);
     setEditingBox(null);
   }, [mode]);
+
+  useEffect(() => {
+    localStorage.setItem(ACCORDION_KEY, JSON.stringify(accordion));
+  }, [accordion]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SHEET_KEY, JSON.stringify({ layoutId, params, stock, texture, fills, themeId }));
+    } catch {
+      setStatus("图片太大，这次没能写进本地。");
+    }
+  }, [layoutId, params, stock, texture, fills, themeId]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -236,6 +265,36 @@ export default function App() {
         }
         const object = selectedBox ?? selectedShape ?? selectedSticker;
         if (object) drawHandles(ctx, object, theme.accent);
+        if (selectedRegion) {
+          const region = layoutRegions(spec.widthPx, spec.heightPx, layoutId, params, (mm) => (mm / 25.4) * spec.dpi).find((item) => item.id === selectedRegion);
+          if (region) {
+            ctx.strokeStyle = theme.accent;
+            ctx.lineWidth = 4;
+            ctx.strokeRect(region.x, region.y, region.w, region.h);
+          }
+        }
+        if (selectedLine === "border" && params.borderOn !== false) {
+          const box = borderBox(spec.widthPx, spec.heightPx, params, (mm) => (mm / 25.4) * spec.dpi);
+          ctx.strokeStyle = theme.accent;
+          ctx.lineWidth = 5;
+          ctx.strokeRect(box.x, box.y, box.w, box.h);
+        }
+        if (selectedLine === "split" && guides.splitX != null) {
+          ctx.strokeStyle = "rgba(47, 111, 237, 0.35)";
+          ctx.lineWidth = 10;
+          ctx.beginPath();
+          ctx.moveTo(guides.splitX, guides.box.y);
+          ctx.lineTo(guides.splitX, guides.summaryY ?? guides.box.y + guides.box.h);
+          ctx.stroke();
+        }
+        if (selectedLine === "summary" && guides.summaryY != null) {
+          ctx.strokeStyle = "rgba(47, 111, 237, 0.35)";
+          ctx.lineWidth = 10;
+          ctx.beginPath();
+          ctx.moveTo(guides.box.x, guides.summaryY);
+          ctx.lineTo(guides.box.x + guides.box.w, guides.summaryY);
+          ctx.stroke();
+        }
         if (dragHint) {
           ctx.fillStyle = "rgba(58,50,44,0.88)";
           ctx.fillRect(guides.box.x, guides.box.y - 36, 168, 28);
@@ -249,7 +308,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [current, selected, selectedBox, selectedShape, selectedSticker, textBoxes, theme.accent, fontChoices, mode, picking, hover, dragHint, layoutId, params, spec]);
+  }, [current, selected, selectedBox, selectedShape, selectedSticker, selectedRegion, selectedLine, textBoxes, theme.accent, fontChoices, mode, picking, hover, dragHint, layoutId, params, spec]);
 
   function chooseLayout(id: string) {
     const next = getLayout(id);
@@ -258,6 +317,8 @@ export default function App() {
     setPicking(false);
     setTextBoxes((list) => list.length ? list : [presetTitle(next.name, spec.widthPx, spec.heightPx)]);
     setSelected(null);
+    setSelectedRegion(null);
+    setSelectedLine(null);
   }
 
   function addTextBox(x: number, y: number) {
@@ -351,18 +412,6 @@ export default function App() {
     }
     const guides = layoutGuides(spec.widthPx, spec.heightPx, layoutId, params, (mm) => (mm / 25.4) * spec.dpi);
     const slop = Math.max(36, spec.widthPx * 0.018);
-    if (guides.splitX != null && Math.abs(point.x - guides.splitX) < slop && point.y > guides.box.y && point.y < (guides.summaryY ?? guides.box.y + guides.box.h)) {
-      drag.current = { id: "split", kind: "split", dx: 0, dy: 0 };
-      setDragHint(`分栏 ${Math.round(guides.ratio * 100)}%`);
-      event.currentTarget.setPointerCapture(event.pointerId);
-      return;
-    }
-    if (guides.summaryY != null && Math.abs(point.y - guides.summaryY) < slop && point.x > guides.box.x && point.x < guides.box.x + guides.box.w) {
-      drag.current = { id: "summary", kind: "summary", dx: 0, dy: 0 };
-      setDragHint(`总结栏 ${Math.round(guides.summary * 100)}%`);
-      event.currentTarget.setPointerCapture(event.pointerId);
-      return;
-    }
     const objects = [...textBoxes, ...shapes, ...stickers].sort((a, b) => b.z - a.z);
     const selectedObject = objects.find((item) => item.id === selected);
     if (selectedObject) {
@@ -374,14 +423,44 @@ export default function App() {
       }
     }
     const hit = objects.find((item) => point.x >= item.x && point.x <= item.x + item.w && point.y >= item.y && point.y <= item.y + item.h);
-    if (!hit) {
+    if (hit) {
+      setSelected(hit.id);
+      setSelectedRegion(null);
+      setSelectedLine(null);
+      drag.current = { id: hit.id, kind: "move", dx: point.x - hit.x, dy: point.y - hit.y };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (guides.splitX != null && Math.abs(point.x - guides.splitX) < slop && point.y > guides.box.y && point.y < (guides.summaryY ?? guides.box.y + guides.box.h)) {
       setSelected(null);
+      setSelectedRegion(null);
+      setSelectedLine("split");
+      drag.current = { id: "split", kind: "split", dx: 0, dy: 0 };
+      setDragHint(`分栏 ${Math.round(guides.ratio * 100)}%`);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (guides.summaryY != null && Math.abs(point.y - guides.summaryY) < slop && point.x > guides.box.x && point.x < guides.box.x + guides.box.w) {
+      setSelected(null);
+      setSelectedRegion(null);
+      setSelectedLine("summary");
+      drag.current = { id: "summary", kind: "summary", dx: 0, dy: 0 };
+      setDragHint(`总结栏 ${Math.round(guides.summary * 100)}%`);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (params.borderOn !== false && hitBorder(point, borderBox(spec.widthPx, spec.heightPx, params, (mm) => (mm / 25.4) * spec.dpi), slop)) {
+      setSelected(null);
+      setSelectedRegion(null);
+      setSelectedLine("border");
       setEditingBox(null);
       return;
     }
-    setSelected(hit.id);
-    drag.current = { id: hit.id, kind: "move", dx: point.x - hit.x, dy: point.y - hit.y };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    const region = [...layoutRegions(spec.widthPx, spec.heightPx, layoutId, params, (mm) => (mm / 25.4) * spec.dpi)].reverse().find((item) => point.x >= item.x && point.x <= item.x + item.w && point.y >= item.y && point.y <= item.y + item.h);
+    setSelected(null);
+    setEditingBox(null);
+    setSelectedLine(null);
+    setSelectedRegion(region?.id ?? null);
   }
 
   function onPointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
@@ -495,6 +574,7 @@ export default function App() {
           fonts,
           title: `好纸 ${templateName}`,
           rasterize,
+          originalImage,
         });
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);
@@ -517,7 +597,8 @@ export default function App() {
     const stockInfo = getStock(stock);
     page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: stockInfo.color });
     page.ops.push({ t: "texture", kind: stock, intensity: texture, seed: 17 });
-    drawLayout(page, layoutId, params);
+    drawLayout(page, layoutId, params, fills);
+    drawPageBorder(page, params);
     textBoxes.forEach((item) => drawTextBox(page, item));
     return finishPage("sheet", layout.name, page, theme.paper);
   }
@@ -542,6 +623,10 @@ export default function App() {
   }
 
   const selectedLayerZ = selectedBox?.z ?? selectedShape?.z ?? selectedSticker?.z ?? 0;
+
+  function toggleAccordion(key: keyof AccordionState) {
+    setAccordion((current) => ({ ...current, [key]: !current[key] }));
+  }
 
   return (
     <div className="app-shell">
@@ -794,9 +879,31 @@ export default function App() {
                 <Slider className="mt-2" min={-180} max={180} value={[selectedSticker.rotation]} onValueChange={(value) => setStickers((list) => list.map((item) => item.id === selected ? { ...item, rotation: Array.isArray(value) ? value[0] : value } : item))} />
                 <Button className="mt-2" size="sm" variant="ghost" onClick={() => { setStickers((list) => list.filter((item) => item.id !== selected)); setSelected(null); }}>删除</Button>
               </Field>
+            ) : selectedLine ? (
+              <LinePanel
+                line={selectedLine}
+                params={params}
+                themeAccent={theme.accent}
+                onChange={setParams}
+                onUnify={() => setParams(unifyLines(params, theme))}
+                onClose={() => setSelectedLine(null)}
+              />
+            ) : selectedRegion ? (
+              <RegionPanel
+                name={layoutRegions(spec.widthPx, spec.heightPx, layoutId, params, (mm) => (mm / 25.4) * spec.dpi).find((item) => item.id === selectedRegion)?.name ?? "区域"}
+                fill={fills[selectedRegion] ?? EMPTY_FILL}
+                onChange={(fill) => setFills((currentFills) => ({ ...currentFills, [selectedRegion]: fill }))}
+                onCopy={() => {
+                  const fill = fills[selectedRegion] ?? EMPTY_FILL;
+                  const next: Record<string, RegionFill> = { ...fills };
+                  for (const region of layoutRegions(spec.widthPx, spec.heightPx, layoutId, params, (mm) => (mm / 25.4) * spec.dpi)) next[region.id] = { ...fill };
+                  setFills(next);
+                }}
+                onClose={() => setSelectedRegion(null)}
+              />
             ) : (
               <>
-                <Field label="纸张类型">
+                <Accordion title="纸张类型" open={accordion.stock} onToggle={() => toggleAccordion("stock")}>
                   <div className="grid grid-cols-2 gap-2">
                     {PAPER_STOCKS.map((item) => (
                       <button key={item.id} onClick={() => setStock(item.id)} className={`rounded-xl border px-2 py-2 text-left text-xs ${stock === item.id ? "border-[#3a322c] bg-[#efe6d8]" : ""}`}>{item.name}</button>
@@ -804,8 +911,8 @@ export default function App() {
                   </div>
                   <label className="mt-3 block text-xs">纹理强度 {texture.toFixed(2)}</label>
                   <Slider min={0} max={1} step={0.05} value={[texture]} onValueChange={(value) => setTexture(Array.isArray(value) ? value[0] : value)} />
-                </Field>
-                <Field label="纸面布局">
+                </Accordion>
+                <Accordion title="纸面布局" open={accordion.layout} onToggle={() => toggleAccordion("layout")}>
                   <label className="block text-xs">间距 {Number(params.spacingMm)} mm</label>
                   <Slider min={4} max={14} step={0.5} value={[Number(params.spacingMm)]} onValueChange={(value) => setParams({ ...params, spacingMm: Array.isArray(value) ? value[0] : value })} />
                   <label className="mt-3 block text-xs">边距 {Number(params.marginMm)} mm</label>
@@ -822,7 +929,7 @@ export default function App() {
                       <Slider min={0.1} max={0.32} step={0.01} value={[Number(params.summaryRatio)]} onValueChange={(value) => setParams({ ...params, summaryRatio: Array.isArray(value) ? value[0] : value })} />
                     </>
                   )}
-                  <label className="mt-3 block text-xs">线色 <input type="color" value={String(params.lineColor || theme.line)} onChange={(event) => setParams({ ...params, lineColor: event.target.value })} /></label>
+                  <label className="mt-3 flex items-center gap-2 text-xs">{layout.ruling === "dot" ? "点颜色" : "线条颜色"} <input type="color" value={String(params.lineColor || theme.line)} onChange={(event) => setParams({ ...params, lineColor: event.target.value })} /></label>
                   <label className="mt-3 block text-xs">线宽 {Number(params.lineWidth).toFixed(1)}</label>
                   <Slider min={0.6} max={3} step={0.1} value={[Number(params.lineWidth)]} onValueChange={(value) => setParams({ ...params, lineWidth: Array.isArray(value) ? value[0] : value })} />
                   <p className="mt-3 text-xs text-[#7a6d62]">线型</p>
@@ -839,27 +946,78 @@ export default function App() {
                       <button key={id} className={`rounded-full px-2 py-1 text-xs ${String(params.dotShape || "circle") === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setParams({ ...params, dotShape: id })}>{name}</button>
                     ))}
                   </div>
+                  <div className="mt-3 flex items-center justify-between text-xs"><span>显示边框</span><Switch checked={params.borderOn !== false} onCheckedChange={(checked) => setParams({ ...params, borderOn: checked })} /></div>
+                  <label className="mt-3 block text-xs">边框大小 {Number(params.borderInsetMm ?? 6)} mm</label>
+                  <Slider min={2} max={16} step={0.5} value={[Number(params.borderInsetMm ?? 6)]} onValueChange={(value) => setParams({ ...params, borderInsetMm: Array.isArray(value) ? value[0] : value })} />
+                  <label className="mt-3 block text-xs">上边微调 {Number(params.borderTopMm ?? 0)} mm</label>
+                  <Slider min={-4} max={8} step={0.5} value={[Number(params.borderTopMm ?? 0)]} onValueChange={(value) => setParams({ ...params, borderTopMm: Array.isArray(value) ? value[0] : value })} />
+                  <label className="mt-3 block text-xs">右边微调 {Number(params.borderRightMm ?? 0)} mm</label>
+                  <Slider min={-4} max={8} step={0.5} value={[Number(params.borderRightMm ?? 0)]} onValueChange={(value) => setParams({ ...params, borderRightMm: Array.isArray(value) ? value[0] : value })} />
+                  <label className="mt-3 block text-xs">下边微调 {Number(params.borderBottomMm ?? 0)} mm</label>
+                  <Slider min={-4} max={8} step={0.5} value={[Number(params.borderBottomMm ?? 0)]} onValueChange={(value) => setParams({ ...params, borderBottomMm: Array.isArray(value) ? value[0] : value })} />
+                  <label className="mt-3 block text-xs">左边微调 {Number(params.borderLeftMm ?? 0)} mm</label>
+                  <Slider min={-4} max={8} step={0.5} value={[Number(params.borderLeftMm ?? 0)]} onValueChange={(value) => setParams({ ...params, borderLeftMm: Array.isArray(value) ? value[0] : value })} />
+                  <label className="mt-3 flex items-center gap-2 text-xs">边框颜色 <input type="color" value={String(params.borderColor || "#C4A48A")} onChange={(event) => setParams({ ...params, borderColor: event.target.value })} /></label>
+                  <label className="mt-3 block text-xs">边框粗细 {Number(params.borderWidth ?? 1.4).toFixed(1)}</label>
+                  <Slider min={0.6} max={4} step={0.1} value={[Number(params.borderWidth ?? 1.4)]} onValueChange={(value) => setParams({ ...params, borderWidth: Array.isArray(value) ? value[0] : value })} />
+                  <label className="mt-3 block text-xs">圆角半径 {Number(params.borderRadiusMm ?? 3.5).toFixed(1)} mm</label>
+                  <Slider min={0} max={12} step={0.5} value={[Number(params.borderRadiusMm ?? 3.5)]} onValueChange={(value) => setParams({ ...params, borderRadiusMm: Array.isArray(value) ? value[0] : value })} />
+                  <p className="mt-3 text-xs text-[#7a6d62]">边框线型</p>
+                  <div className="flex gap-1">
+                    {([["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]] as const).map(([id, name]) => (
+                      <button key={id} className={`rounded-full px-2 py-1 text-xs ${String(params.borderStyle || "solid") === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setParams({ ...params, borderStyle: id })}>{name}</button>
+                    ))}
+                  </div>
+                  <label className="mt-3 block text-xs">边框透明度 {Number(params.borderOpacity ?? 0.95).toFixed(2)}</label>
+                  <Slider min={0.2} max={1} step={0.05} value={[Number(params.borderOpacity ?? 0.95)]} onValueChange={(value) => setParams({ ...params, borderOpacity: Array.isArray(value) ? value[0] : value })} />
+                  <label className="mt-3 flex items-center gap-2 text-xs">分隔线颜色 <input type="color" value={String(params.splitColor || theme.accent)} onChange={(event) => setParams({ ...params, splitColor: event.target.value })} /></label>
+                  <label className="mt-3 block text-xs">分隔线粗细 {Number(params.splitWidth ?? 1.4).toFixed(1)}</label>
+                  <Slider min={0.6} max={4} step={0.1} value={[Number(params.splitWidth ?? 1.4)]} onValueChange={(value) => setParams({ ...params, splitWidth: Array.isArray(value) ? value[0] : value })} />
+                  <p className="mt-3 text-xs text-[#7a6d62]">分隔线线型</p>
+                  <div className="flex gap-1">
+                    {([["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]] as const).map(([id, name]) => (
+                      <button key={id} className={`rounded-full px-2 py-1 text-xs ${String(params.splitStyle || "solid") === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setParams({ ...params, splitStyle: id })}>{name}</button>
+                    ))}
+                  </div>
+                  <label className="mt-3 block text-xs">分隔线透明度 {Number(params.splitOpacity ?? 0.95).toFixed(2)}</label>
+                  <Slider min={0.2} max={1} step={0.05} value={[Number(params.splitOpacity ?? 0.95)]} onValueChange={(value) => setParams({ ...params, splitOpacity: Array.isArray(value) ? value[0] : value })} />
+                  <label className="mt-3 flex items-center gap-2 text-xs">总结栏线颜色 <input type="color" value={String(params.summaryColor || theme.accent)} onChange={(event) => setParams({ ...params, summaryColor: event.target.value })} /></label>
+                  <label className="mt-3 block text-xs">总结栏线粗细 {Number(params.summaryWidth ?? 1.4).toFixed(1)}</label>
+                  <Slider min={0.6} max={4} step={0.1} value={[Number(params.summaryWidth ?? 1.4)]} onValueChange={(value) => setParams({ ...params, summaryWidth: Array.isArray(value) ? value[0] : value })} />
+                  <p className="mt-3 text-xs text-[#7a6d62]">总结栏线线型</p>
+                  <div className="flex gap-1">
+                    {([["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]] as const).map(([id, name]) => (
+                      <button key={id} className={`rounded-full px-2 py-1 text-xs ${String(params.summaryStyle || "solid") === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setParams({ ...params, summaryStyle: id })}>{name}</button>
+                    ))}
+                  </div>
+                  <label className="mt-3 block text-xs">总结栏线透明度 {Number(params.summaryOpacity ?? 0.95).toFixed(2)}</label>
+                  <Slider min={0.2} max={1} step={0.05} value={[Number(params.summaryOpacity ?? 0.95)]} onValueChange={(value) => setParams({ ...params, summaryOpacity: Array.isArray(value) ? value[0] : value })} />
+                  <Button className="mt-3" size="sm" variant="outline" onClick={() => setParams(unifyLines(params, theme))}>全部线条统一</Button>
                   <Button className="mt-3" size="sm" variant="outline" onClick={() => { setParams({ ...LAYOUT_DEFAULTS, splitRatio: layout.split === "half" ? 0.5 : 0.32 }); setTexture(0.4); }}>恢复默认</Button>
-                </Field>
-                <Field label="主题">
+                </Accordion>
+                <Accordion title="主题" open={accordion.theme} onToggle={() => toggleAccordion("theme")}>
                   <div className="grid grid-cols-1 gap-2">
                     {THEMES.map((item) => (
                       <button key={item.id} onClick={() => { setThemeId(item.id); setCustomTheme(null); }} className={`rounded-xl border px-3 py-2 text-left text-sm ${theme.id === item.id ? "border-[#3a322c]" : "border-[#e3d7c8]"}`}>{item.name}</button>
                     ))}
                   </div>
                   <div className="mt-2 flex gap-2">
-                    <Button size="sm" variant="outline" onClick={() => downloadBlob(new Blob([JSON.stringify(theme, null, 2)], { type: "application/json" }), `好纸-主题-${theme.name}.json`)}>导出主题</Button>
+                    <Button size="sm" variant="outline" onClick={() => downloadBlob(new Blob([JSON.stringify({ ...theme, fills, layoutParams: params }, null, 2)], { type: "application/json" }), `好纸-主题-${theme.name}.json`)}>导出主题</Button>
                     <label className="inline-flex h-7 cursor-pointer items-center rounded-lg border border-[#e3d7c8] px-2 text-xs">
                       导入主题
                       <input type="file" accept="application/json" className="hidden" onChange={async (event) => {
                         const file = event.target.files?.[0];
                         if (!file) return;
+                        const raw = await file.text();
+                        const parsed = JSON.parse(raw) as { fills?: Record<string, RegionFill>; layoutParams?: Record<string, ParamValue> };
                         const { importTheme } = await import("@goodpaper/core");
-                        setCustomTheme(importTheme(await file.text()));
+                        setCustomTheme(importTheme(raw));
+                        if (parsed.fills) setFills(parsed.fills);
+                        if (parsed.layoutParams) setParams({ ...LAYOUT_DEFAULTS, ...parsed.layoutParams });
                       }} />
                     </label>
                   </div>
-                </Field>
+                </Accordion>
                 <Button variant="secondary" onClick={saveCurrent}>收藏这套</Button>
               </>
             )}
@@ -1002,4 +1160,181 @@ function readSaved(): SavedConfig[] {
   } catch {
     return [];
   }
+}
+
+function readAccordion(): AccordionState {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(ACCORDION_KEY) || "") as Partial<AccordionState>;
+    return { stock: Boolean(parsed.stock), layout: parsed.layout !== false, theme: Boolean(parsed.theme) };
+  } catch {
+    return { stock: false, layout: true, theme: false };
+  }
+}
+
+function readSheet(): { params?: Record<string, ParamValue>; stock?: PaperStockId; texture?: number; fills?: Record<string, RegionFill> } {
+  try {
+    return JSON.parse(localStorage.getItem(SHEET_KEY) || "{}") as { params?: Record<string, ParamValue>; stock?: PaperStockId; texture?: number; fills?: Record<string, RegionFill> };
+  } catch {
+    return {};
+  }
+}
+
+function hitBorder(point: { x: number; y: number }, box: { x: number; y: number; w: number; h: number }, slop: number) {
+  const inside = point.x >= box.x - slop && point.x <= box.x + box.w + slop && point.y >= box.y - slop && point.y <= box.y + box.h + slop;
+  const nearX = Math.abs(point.x - box.x) < slop || Math.abs(point.x - (box.x + box.w)) < slop;
+  const nearY = Math.abs(point.y - box.y) < slop || Math.abs(point.y - (box.y + box.h)) < slop;
+  return inside && (nearX || nearY);
+}
+
+function unifyLines(params: Record<string, ParamValue>, theme: Theme) {
+  const color = String(params.lineColor || theme.line);
+  const width = Number(params.lineWidth ?? 1.1);
+  const style = String(params.lineStyle || "solid");
+  const opacity = Number(params.lineOpacity ?? 0.9);
+  return {
+    ...params,
+    splitColor: color,
+    splitWidth: width,
+    splitStyle: style,
+    splitOpacity: opacity,
+    summaryColor: color,
+    summaryWidth: width,
+    summaryStyle: style,
+    summaryOpacity: opacity,
+    borderColor: color,
+    borderWidth: width,
+    borderStyle: style,
+    borderOpacity: opacity,
+  };
+}
+
+async function originalImage(src: string) {
+  const bytes = src.startsWith("data:")
+    ? Uint8Array.from(atob(src.split(",")[1] || ""), (ch) => ch.charCodeAt(0))
+    : new Uint8Array(await (await fetch(src)).arrayBuffer());
+  const png = bytes[0] === 0x89 && bytes[1] === 0x50;
+  const jpg = bytes[0] === 0xff && bytes[1] === 0xd8;
+  if (png || jpg) return bytes;
+  const image = await loadImage(src);
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth || image.width;
+  canvas.height = image.naturalHeight || image.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("无法读取原图");
+  ctx.drawImage(image, 0, 0);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob) throw new Error("原图导出失败");
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+function Accordion({ title, open, onToggle, children }: { title: string; open: boolean; onToggle: () => void; children: React.ReactNode }) {
+  return (
+    <div className="mb-3">
+      <button className="accordion-title" onClick={onToggle} aria-expanded={open}>
+        <span>{title}</span>
+        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && <div className="mt-2">{children}</div>}
+    </div>
+  );
+}
+
+function LinePanel({ line, params, themeAccent, onChange, onUnify, onClose }: {
+  line: LineId;
+  params: Record<string, ParamValue>;
+  themeAccent: string;
+  onChange: (params: Record<string, ParamValue>) => void;
+  onUnify: () => void;
+  onClose: () => void;
+}) {
+  const colorKey = line === "border" ? "borderColor" : line === "summary" ? "summaryColor" : "splitColor";
+  const widthKey = line === "border" ? "borderWidth" : line === "summary" ? "summaryWidth" : "splitWidth";
+  const styleKey = line === "border" ? "borderStyle" : line === "summary" ? "summaryStyle" : "splitStyle";
+  const opacityKey = line === "border" ? "borderOpacity" : line === "summary" ? "summaryOpacity" : "splitOpacity";
+  const label = line === "border" ? "边框颜色" : line === "summary" ? "总结栏线颜色" : "分隔线颜色";
+  const fallback = line === "border" ? "#C4A48A" : themeAccent;
+  return (
+    <Field label={line === "border" ? "边框线" : line === "summary" ? "总结栏线" : "分隔线"}>
+      <label className="flex items-center gap-2 text-xs">{label} <input type="color" value={String(params[colorKey] || fallback)} onChange={(event) => onChange({ ...params, [colorKey]: event.target.value })} /></label>
+      <label className="mt-3 block text-xs">粗细 {Number(params[widthKey] ?? 1.4).toFixed(1)}</label>
+      <Slider min={0.6} max={4} step={0.1} value={[Number(params[widthKey] ?? 1.4)]} onValueChange={(value) => onChange({ ...params, [widthKey]: Array.isArray(value) ? value[0] : value })} />
+      <p className="mt-3 text-xs text-[#7a6d62]">线型</p>
+      <div className="flex gap-1">
+        {([["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]] as const).map(([id, name]) => (
+          <button key={id} className={`rounded-full px-2 py-1 text-xs ${String(params[styleKey] || "solid") === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => onChange({ ...params, [styleKey]: id })}>{name}</button>
+        ))}
+      </div>
+      <label className="mt-3 block text-xs">透明度 {Number(params[opacityKey] ?? 0.95).toFixed(2)}</label>
+      <Slider min={0.2} max={1} step={0.05} value={[Number(params[opacityKey] ?? 0.95)]} onValueChange={(value) => onChange({ ...params, [opacityKey]: Array.isArray(value) ? value[0] : value })} />
+      <div className="mt-3 flex gap-2">
+        <Button size="sm" variant="outline" onClick={onUnify}>全部线条统一</Button>
+        <Button size="sm" variant="ghost" onClick={onClose}>取消选中</Button>
+      </div>
+    </Field>
+  );
+}
+
+function RegionPanel({ name, fill, onChange, onCopy, onClose }: {
+  name: string;
+  fill: RegionFill;
+  onChange: (fill: RegionFill) => void;
+  onCopy: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Field label="区域">
+      <p className="text-sm">{name}</p>
+      <p className="mt-3 text-xs text-[#7a6d62]">填充</p>
+      <div className="mt-1 flex flex-wrap gap-1">
+        {([["none", "无填充"], ["color", "纯色填充"], ["texture", "纹理填充"], ["image", "图片填充"]] as [FillKind, string][]).map(([id, label]) => (
+          <button key={id} className={`rounded-full px-2 py-1 text-xs ${fill.kind === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => onChange({ ...fill, kind: id })}>{label}</button>
+        ))}
+      </div>
+      {fill.kind === "color" && (
+        <label className="mt-3 flex items-center gap-2 text-xs">颜色 <input type="color" value={fill.color} onChange={(event) => onChange({ ...fill, color: event.target.value })} /></label>
+      )}
+      {fill.kind === "texture" && (
+        <div className="mt-3 grid grid-cols-2 gap-1">
+          {FILL_TEXTURES.map((item) => (
+            <button key={item.id} className={`rounded-lg border px-2 py-2 text-xs ${fill.texture === item.id ? "border-[#3a322c] bg-[#efe6d8]" : ""}`} onClick={() => onChange({ ...fill, texture: item.id })}>{item.name}</button>
+          ))}
+        </div>
+      )}
+      {fill.kind === "texture" && (
+        <>
+          <label className="mt-3 block text-xs">纹理强度 {fill.textureIntensity.toFixed(2)}</label>
+          <Slider min={0.1} max={1} step={0.05} value={[fill.textureIntensity]} onValueChange={(value) => onChange({ ...fill, textureIntensity: Array.isArray(value) ? value[0] : value })} />
+        </>
+      )}
+      {fill.kind === "image" && (
+        <>
+          <label className="mt-3 flex h-8 cursor-pointer items-center justify-center rounded-lg border border-dashed text-xs">
+            上传图片
+            <input type="file" accept="image/*" className="hidden" onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              const reader = new FileReader();
+              reader.onload = () => onChange({ ...fill, kind: "image", imageSrc: String(reader.result || "") });
+              reader.readAsDataURL(file);
+            }} />
+          </label>
+          <div className="mt-2 flex gap-1">
+            {([["cover", "铺满"], ["tile", "平铺"], ["center", "居中"]] as [ImageFit, string][]).map(([id, label]) => (
+              <button key={id} className={`rounded-full px-2 py-1 text-xs ${fill.imageFit === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => onChange({ ...fill, imageFit: id })}>{label}</button>
+            ))}
+          </div>
+        </>
+      )}
+      {fill.kind !== "none" && (
+        <>
+          <label className="mt-3 block text-xs">透明度 {fill.opacity.toFixed(2)}</label>
+          <Slider min={0.1} max={1} step={0.05} value={[fill.opacity]} onValueChange={(value) => onChange({ ...fill, opacity: Array.isArray(value) ? value[0] : value })} />
+        </>
+      )}
+      <div className="mt-3 flex gap-2">
+        <Button size="sm" variant="outline" onClick={onCopy}>复制填充到其他区域</Button>
+        <Button size="sm" variant="ghost" onClick={onClose}>取消选中</Button>
+      </div>
+    </Field>
+  );
 }

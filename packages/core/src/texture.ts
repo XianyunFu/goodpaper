@@ -1,4 +1,4 @@
-import type { PaperStockId, Theme } from "./types";
+import type { FillTextureId, PaperStockId, Theme } from "./types";
 
 export interface PaperStock {
   id: PaperStockId;
@@ -46,16 +46,42 @@ export function paintTexture(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  kind: PaperStockId,
+  kind: FillTextureId,
   intensity: number,
   seed: number,
+  patternOnly = false,
 ) {
-  const stock = getStock(kind);
+  const stock = getStock(kind === "check" || kind === "dots" ? "cream" : kind);
   const amount = Math.max(0, Math.min(1, intensity));
   ctx.save();
-  ctx.fillStyle = stock.color;
-  ctx.fillRect(0, 0, width, height);
+  if (!patternOnly) {
+    ctx.fillStyle = stock.color;
+    ctx.fillRect(0, 0, width, height);
+  }
   if (amount <= 0.01 || kind === "white") {
+    ctx.restore();
+    return;
+  }
+  if (kind === "check") {
+    const step = 18;
+    ctx.fillStyle = `rgba(120, 96, 70, ${0.16 * amount})`;
+    for (let y = 0; y < height; y += step) {
+      for (let x = 0; x < width; x += step) {
+        if (((x / step) + (y / step)) % 2 === 0) ctx.fillRect(x, y, step, step);
+      }
+    }
+    ctx.restore();
+    return;
+  }
+  if (kind === "dots") {
+    ctx.fillStyle = `rgba(120, 96, 70, ${0.28 * amount})`;
+    for (let y = 8; y < height; y += 16) {
+      for (let x = 8; x < width; x += 16) {
+        ctx.beginPath();
+        ctx.arc(x, y, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     ctx.restore();
     return;
   }

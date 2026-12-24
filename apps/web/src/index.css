@@ -1,0 +1,121 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@font-face {
+  font-family: "Noto Sans SC";
+  src: url("/fonts/NotoSansSC-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Noto Sans SC";
+  src: url("/fonts/NotoSansSC-SemiBold.ttf") format("truetype");
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Noto Serif SC";
+  src: url("/fonts/NotoSerifSC-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Noto Serif SC";
+  src: url("/fonts/NotoSerifSC-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  --background: #f3eee6;
+  --foreground: #2c2825;
+  --card: #fbf7f1;
+  --card-foreground: #2c2825;
+  --popover: #fbf7f1;
+  --popover-foreground: #2c2825;
+  --primary: #3a322c;
+  --primary-foreground: #fbf7f1;
+  --secondary: #efe6d8;
+  --secondary-foreground: #3a322c;
+  --muted: #efe6d8;
+  --muted-foreground: #7a6d62;
+  --accent: #efe3d4;
+  --accent-foreground: #3a322c;
+  --destructive: #9a4036;
+  --border: #e3d7c8;
+  --input: #e3d7c8;
+  --ring: #b56a4e;
+  --radius: 0.8rem;
+  --sidebar: #fbf7f1;
+  --sidebar-foreground: #2c2825;
+  --sidebar-primary: #3a322c;
+  --sidebar-primary-foreground: #fbf7f1;
+  --sidebar-accent: #efe6d8;
+  --sidebar-accent-foreground: #3a322c;
+  --sidebar-border: #e3d7c8;
+  --sidebar-ring: #b56a4e;
+  --chart-1: #b56a4e;
+  --chart-2: #5e7f8c;
+  --chart-3: #1f4e63;
+  --chart-4: #c46b7a;
+  --chart-5: #7e9a78;
+}
+
+@theme inline {
+  --font-heading: "Noto Serif SC", serif;
+  --font-sans: "Noto Sans SC", sans-serif;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  html { @apply font-sans; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 500px at 10% -10%, #fffaf3 0%, transparent 55%),
+      var(--background);
+    color: var(--foreground);
+    letter-spacing: 0.01em;
+  }
+  button, input, select { font: inherit; }
+}
+
+.paper-shadow {
+  box-shadow: 0 24px 60px rgba(70, 52, 36, 0.14), 0 2px 0 rgba(255, 255, 255, 0.7) inset;
+}

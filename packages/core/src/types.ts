@@ -1,0 +1,145 @@
+export type CategoryId = "study" | "work" | "calendar" | "journal";
+export type Orientation = "portrait" | "landscape";
+export type FontRole = "sans" | "serif";
+export type FontWeight = 400 | 500 | 600 | 700;
+
+export interface DevicePreset {
+  id: string;
+  name: string;
+  family: "ipad" | "eink" | "paper";
+  widthPx: number;
+  heightPx: number;
+  dpi: number;
+  widthMm: number;
+  heightMm: number;
+  kaleido?: boolean;
+  note?: string;
+}
+
+export interface PageSpec {
+  widthPx: number;
+  heightPx: number;
+  dpi: number;
+  orientation: Orientation;
+  deviceId: string;
+  deviceName: string;
+  kaleido: boolean;
+}
+
+export interface Theme {
+  id: string;
+  name: string;
+  nameEn: string;
+  paper: string;
+  ink: string;
+  muted: string;
+  line: string;
+  accent: string;
+  accentSoft: string;
+  tab: string;
+  tabInk: string;
+  kaleido: boolean;
+}
+
+export type ParamValue = number | string | boolean;
+
+export interface ParamField {
+  key: string;
+  label: string;
+  kind: "number" | "color" | "toggle" | "text";
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+}
+
+export interface PaperModule {
+  id: string;
+  name: string;
+  summary: string;
+  categories: CategoryId[];
+  schema: ParamField[];
+  defaults: Record<string, ParamValue>;
+  draw: (page: PageBuilder, params: Record<string, ParamValue>) => void;
+}
+
+export interface StickerPlacement {
+  id: string;
+  assetId: string;
+  src: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation: number;
+  z: number;
+}
+
+export interface LinkArea {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  targetPage: number;
+}
+
+export type DrawOp =
+  | { t: "rect"; x: number; y: number; w: number; h: number; fill?: string; stroke?: string; sw?: number; r?: number }
+  | { t: "line"; x1: number; y1: number; x2: number; y2: number; color: string; sw: number }
+  | { t: "circle"; x: number; y: number; r: number; fill?: string; stroke?: string; sw?: number }
+  | {
+      t: "text";
+      x: number;
+      y: number;
+      text: string;
+      size: number;
+      color: string;
+      font: FontRole;
+      weight?: FontWeight;
+      align?: "left" | "center" | "right";
+      tracking?: number;
+    }
+  | { t: "image"; src: string; x: number; y: number; w: number; h: number; rotation: number };
+
+export interface PageModel {
+  id: string;
+  title: string;
+  width: number;
+  height: number;
+  background: string;
+  ops: DrawOp[];
+  links: LinkArea[];
+}
+
+export interface PageBuilder {
+  spec: PageSpec;
+  theme: Theme;
+  width: number;
+  height: number;
+  ops: DrawOp[];
+  links: LinkArea[];
+  mm: (value: number) => number;
+  rect: (op: Extract<DrawOp, { t: "rect" }>) => void;
+  line: (op: Extract<DrawOp, { t: "line" }>) => void;
+  circle: (op: Extract<DrawOp, { t: "circle" }>) => void;
+  text: (op: Extract<DrawOp, { t: "text" }>) => void;
+  image: (op: Extract<DrawOp, { t: "image" }>) => void;
+  link: (area: LinkArea) => void;
+}
+
+export interface FontPack {
+  sans: ArrayBuffer;
+  sansBold: ArrayBuffer;
+  serif: ArrayBuffer;
+  serifBold: ArrayBuffer;
+}
+
+export interface NotebookOptions {
+  category: CategoryId;
+  year: number;
+  dated: boolean;
+  weekStartsOn: 0 | 1;
+  title: string;
+  owner: string;
+  includeDaily: boolean;
+}

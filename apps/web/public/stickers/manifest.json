@@ -1,0 +1,15 @@
+{
+  "id": "goodpaper-basic",
+  "name": "好纸基础素材",
+  "license": "MIT",
+  "items": [
+    { "id": "tape-cream", "name": "奶油胶带", "category": "胶带", "src": "/stickers/tape-cream.svg" },
+    { "id": "tape-rose", "name": "樱粉胶带", "category": "胶带", "src": "/stickers/tape-rose.svg" },
+    { "id": "label-todo", "name": "待办标签", "category": "标题字", "src": "/stickers/label-todo.svg" },
+    { "id": "banner", "name": "今日标题", "category": "标题字", "src": "/stickers/banner.svg" },
+    { "id": "star", "name": "星标", "category": "图标", "src": "/stickers/star.svg" },
+    { "id": "heart", "name": "心形", "category": "图标", "src": "/stickers/heart.svg" },
+    { "id": "leaf", "name": "叶子", "category": "贴纸", "src": "/stickers/leaf.svg" },
+    { "id": "frame", "name": "细框", "category": "边框", "src": "/stickers/frame.svg" }
+  ]
+}

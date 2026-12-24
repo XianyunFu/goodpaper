@@ -1,0 +1,14 @@
+{
+  "id": "cream",
+  "name": "奶油手账",
+  "nameEn": "Cream Journal",
+  "paper": "#F6F0E6",
+  "ink": "#3A322C",
+  "muted": "#8A7B6C",
+  "line": "#D9CBB8",
+  "accent": "#B56A4E",
+  "accentSoft": "#EFE3D4",
+  "tab": "#E7D3C0",
+  "tabInk": "#5C4638",
+  "kaleido": false
+}

@@ -1,0 +1,14 @@
+{
+  "id": "sakura",
+  "name": "樱粉",
+  "nameEn": "Sakura",
+  "paper": "#FBF6F6",
+  "ink": "#4A3538",
+  "muted": "#9A7A80",
+  "line": "#E6D0D4",
+  "accent": "#C46B7A",
+  "accentSoft": "#F6E4E7",
+  "tab": "#F0D5DA",
+  "tabInk": "#6E4048",
+  "kaleido": false
+}

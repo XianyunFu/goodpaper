@@ -1,0 +1,14 @@
+{
+  "id": "eink",
+  "name": "墨水屏彩屏",
+  "nameEn": "E-ink Color",
+  "paper": "#F7F6F2",
+  "ink": "#1A1A1A",
+  "muted": "#4A4A4A",
+  "line": "#6E6E6E",
+  "accent": "#1F4E9C",
+  "accentSoft": "#D5E0F2",
+  "tab": "#E4C56A",
+  "tabInk": "#1A1A1A",
+  "kaleido": true
+}

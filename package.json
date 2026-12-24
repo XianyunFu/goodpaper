@@ -1,0 +1,16 @@
+{
+  "name": "goodpaper",
+  "private": true,
+  "version": "0.1.0",
+  "description": "好纸 GoodPaper — free customizable notebook templates for iPad and e-ink",
+  "license": "MIT",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @goodpaper/web",
+    "build": "npm run build -w @goodpaper/web",
+    "preview": "npm run preview -w @goodpaper/web"
+  }
+}

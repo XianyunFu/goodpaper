@@ -1,0 +1,14 @@
+{
+  "id": "mist",
+  "name": "雾蓝",
+  "nameEn": "Mist Blue",
+  "paper": "#F3F6F7",
+  "ink": "#2C3940",
+  "muted": "#6E8088",
+  "line": "#D0DADF",
+  "accent": "#5E7F8C",
+  "accentSoft": "#E3EBEE",
+  "tab": "#D5E2E7",
+  "tabInk": "#34515C",
+  "kaleido": false
+}

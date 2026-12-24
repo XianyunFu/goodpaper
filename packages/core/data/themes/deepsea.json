@@ -1,0 +1,14 @@
+{
+  "id": "deepsea",
+  "name": "深海",
+  "nameEn": "Deep Sea",
+  "paper": "#F4F7F8",
+  "ink": "#1C2C36",
+  "muted": "#5C717C",
+  "line": "#C5D2D8",
+  "accent": "#1F4E63",
+  "accentSoft": "#D7E4EA",
+  "tab": "#C9D9E0",
+  "tabInk": "#1A3C4C",
+  "kaleido": false
+}

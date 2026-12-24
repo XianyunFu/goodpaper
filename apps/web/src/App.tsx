@@ -26,6 +26,12 @@ import {
   type PageStyle,
   type ParamValue,
   type UseScene,
+  PAPER_VARIANTS,
+  SCENE_PRESETS,
+  SHAPE_LIBRARY,
+  drawShape,
+  type ShapeKind,
+  type ShapePlacement,
   type StickerPlacement,
   type Theme,
 } from "@goodpaper/core";
@@ -99,6 +105,9 @@ export default function App() {
   const [logoOpacity, setLogoOpacity] = useState(0.85);
   const [logoScope, setLogoScope] = useState<"inner" | "all">("inner");
   const [showHeader, setShowHeader] = useState(false);
+  const [shapes, setShapes] = useState<ShapePlacement[]>([]);
+  const [clipboard, setClipboard] = useState<ShapePlacement | null>(null);
+  const [uiTheme, setUiTheme] = useState<"system" | "light" | "dark">("system");
   const [pageIndex, setPageIndex] = useState(0);
   const [stickers, setStickers] = useState<StickerPlacement[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -147,24 +156,24 @@ export default function App() {
     }
     const page = createPage(spec, theme, style);
     drawPaper(page, paperId, params, stock, texture);
-    stickers
-      .slice()
+    [...stickers.map((item) => ({ z: item.z, draw: () => page.image({ t: "image", src: item.src, x: item.x, y: item.y, w: item.w, h: item.h, rotation: item.rotation }) })), ...shapes.map((item) => ({ z: item.z, draw: () => drawShape(page, item) }))]
       .sort((a, b) => a.z - b.z)
-      .forEach((sticker) => {
-        page.image({
-          t: "image",
-          src: sticker.src,
-          x: sticker.x,
-          y: sticker.y,
-          w: sticker.w,
-          h: sticker.h,
-          rotation: sticker.rotation,
-        });
-      });
+      .forEach((item) => item.draw());
     return [finishPage("sheet", getPaper(paperId).name, page, theme.paper)];
-  }, [mode, spec, theme, category, year, dated, title, owner, includeDaily, paperId, params, stickers, stock, texture, style, coverLayout, coverImage, subtitle, bandText, spineColor, tocCount, logoSrc, logoPos, logoSize, logoOpacity, logoScope, showHeader]);
+  }, [mode, spec, theme, category, year, dated, title, owner, includeDaily, paperId, params, stickers, shapes, stock, texture, style, coverLayout, coverImage, subtitle, bandText, spineColor, tocCount, logoSrc, logoPos, logoSize, logoOpacity, logoScope, showHeader]);
 
   const current = pages[Math.min(pageIndex, pages.length - 1)] ?? pages[0];
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const dark = uiTheme === "dark" || (uiTheme === "system" && media.matches);
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    };
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [uiTheme]);
 
   useEffect(() => {
     fetch("/stickers/manifest.json")
@@ -227,6 +236,30 @@ export default function App() {
     setParams({ ...getPaper(id).defaults });
   }
 
+  function addShape(kind: ShapeKind, source?: ShapePlacement) {
+    const next: ShapePlacement = {
+      id: `shape-${Date.now()}`,
+      kind,
+      x: (source?.x ?? spec.widthPx * 0.3) + (source ? 24 : 0),
+      y: (source?.y ?? spec.heightPx * 0.36) + (source ? 24 : 0),
+      w: source?.w ?? spec.widthPx * 0.18,
+      h: source?.h ?? spec.widthPx * 0.12,
+      rotation: source?.rotation ?? 0,
+      z: stickers.length + shapes.length,
+      fill: source?.fill ?? "#F3D2C4",
+      stroke: source?.stroke ?? "#8C4A3A",
+      strokeWidth: source?.strokeWidth ?? 3,
+      opacity: source?.opacity ?? 0.9,
+    };
+    setShapes((list) => [...list, next]);
+    setSelected(next.id);
+  }
+
+  function updateShape(patch: Partial<ShapePlacement>) {
+    if (!selected) return;
+    setShapes((list) => list.map((item) => (item.id === selected ? { ...item, ...patch } : item)));
+  }
+
   function addSticker(item: StickerItem) {
     const next: StickerPlacement = {
       id: `${item.id}-${Date.now()}`,
@@ -284,7 +317,7 @@ export default function App() {
         return;
       }
     }
-    const hit = [...stickers].reverse().find((item) =>
+    const hit = [...stickers, ...shapes].reverse().find((item) =>
       point.x >= item.x && point.x <= item.x + item.w && point.y >= item.y && point.y <= item.y + item.h,
     );
     if (!hit) {
@@ -317,6 +350,7 @@ export default function App() {
     const point = pointerPos(event);
     const { id, dx, dy } = drag.current;
     setStickers((list) => list.map((item) => (item.id === id ? { ...item, x: point.x - dx, y: point.y - dy } : item)));
+    setShapes((list) => list.map((item) => (item.id === id ? { ...item, x: point.x - dx, y: point.y - dy } : item)));
   }
 
   async function exportCurrent(kind: "pdf" | "png") {
@@ -387,10 +421,11 @@ export default function App() {
   const categories = ["全部", ...new Set(library.map((item) => item.category))];
   const visibleStickers = library.filter((item) => stickerFilter === "全部" || item.category === stickerFilter);
   const selectedSticker = stickers.find((item) => item.id === selected);
+  const selectedShape = shapes.find((item) => item.id === selected);
   const paper = getPaper(paperId);
 
   return (
-    <div className="min-h-svh">
+    <div className="app-shell min-h-svh">
       <header className="sticky top-0 z-20 border-b border-[#e3d7c8] bg-[#fbf7f1]/90 backdrop-blur">
         <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-3">
           <div>
@@ -401,6 +436,7 @@ export default function App() {
             <Button variant={view === "studio" ? "default" : "ghost"} onClick={() => setView("studio")}>制作</Button>
             <Button variant={view === "guide" ? "default" : "ghost"} onClick={() => setView("guide")}>教程</Button>
             <Button variant={view === "saved" ? "default" : "ghost"} onClick={() => setView("saved")}>收藏</Button>
+            <Button variant="outline" onClick={() => setUiTheme((value) => value === "dark" ? "light" : value === "light" ? "system" : "dark")}>{uiTheme === "system" ? "跟随系统" : uiTheme === "dark" ? "深色" : "浅色"}</Button>
           </nav>
         </div>
       </header>
@@ -499,6 +535,25 @@ export default function App() {
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-[#7a6d62]">{paper.summary}</p>
+                <p className="mt-3 text-xs text-[#7a6d62]">布局变体</p>
+                <div className="mt-1 grid grid-cols-2 gap-1">
+                  {PAPER_VARIANTS.filter((item) => item.paperId === paperId).map((item) => (
+                    <button key={item.id} className={`rounded-lg border px-2 py-2 text-left text-xs ${String(params.variant || "full") === item.id ? "border-[#3a322c] bg-[#efe6d8]" : "border-[#e3d7c8]"}`} onClick={() => setParams({ ...params, variant: item.id })}>
+                      <span className="mb-1 block h-8 rounded bg-[#f7f1e8]" />
+                      {item.name}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-3 text-xs text-[#7a6d62]">场景预设</p>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {SCENE_PRESETS.map((item) => (
+                    <button key={item.id} className="rounded-full bg-[#efe6d8] px-2 py-1 text-xs" onClick={() => {
+                      setCategory(item.category);
+                      setPaperId(item.paperId);
+                      setParams({ ...getPaper(item.paperId).defaults, variant: item.variant });
+                    }}>{item.name}</button>
+                  ))}
+                </div>
               </Field>
             ) : (
               <Field label="整本">
@@ -729,6 +784,44 @@ export default function App() {
                 </div>
               )}
               <p className="mt-2 text-xs text-[#7a6d62]">点纸上的标题可以改字，双击可以隐藏。</p>
+            </Field>
+
+            <Field label="形状">
+              <div className="grid grid-cols-3 gap-1">
+                {SHAPE_LIBRARY.map((item) => (
+                  <button key={item.kind} className="rounded-lg border border-[#e3d7c8] px-2 py-2 text-xs" onClick={() => addShape(item.kind)}>{item.name}</button>
+                ))}
+              </div>
+            </Field>
+
+            <Field label="图层">
+              {[...stickers.map((item) => ({ id: item.id, name: "贴纸", z: item.z })), ...shapes.map((item) => ({ id: item.id, name: SHAPE_LIBRARY.find((shape) => shape.kind === item.kind)?.name ?? "形状", z: item.z }))]
+                .sort((a, b) => b.z - a.z)
+                .map((item) => (
+                  <button key={item.id} className={`mb-1 flex w-full justify-between rounded-lg border px-2 py-1 text-xs ${selected === item.id ? "border-[#3a322c] bg-[#efe6d8]" : "border-[#e3d7c8]"}`} onClick={() => setSelected(item.id)}>
+                    <span>{item.name}</span><span>{item.z}</span>
+                  </button>
+                ))}
+              {selectedShape && (
+                <div className="mt-2 space-y-2">
+                  <label className="text-xs">填充 <input type="color" value={selectedShape.fill} onChange={(event) => updateShape({ fill: event.target.value })} /></label>
+                  <label className="ml-2 text-xs">描边 <input type="color" value={selectedShape.stroke} onChange={(event) => updateShape({ stroke: event.target.value })} /></label>
+                  <Slider min={40} max={Math.round(spec.widthPx * 0.6)} value={[selectedShape.w]} onValueChange={(value) => {
+                    const w = Array.isArray(value) ? value[0] : value;
+                    updateShape({ w, h: w * (selectedShape.h / selectedShape.w) });
+                  }} />
+                  <Slider min={1} max={12} value={[selectedShape.strokeWidth]} onValueChange={(value) => updateShape({ strokeWidth: Array.isArray(value) ? value[0] : value })} />
+                  <Slider min={0.15} max={1} step={0.05} value={[selectedShape.opacity]} onValueChange={(value) => updateShape({ opacity: Array.isArray(value) ? value[0] : value })} />
+                  <Slider min={-180} max={180} value={[selectedShape.rotation]} onValueChange={(value) => updateShape({ rotation: Array.isArray(value) ? value[0] : value })} />
+                  <div className="flex flex-wrap gap-1">
+                    <Button size="sm" variant="outline" onClick={() => updateShape({ z: selectedShape.z + 1 })}>上移</Button>
+                    <Button size="sm" variant="outline" onClick={() => updateShape({ z: selectedShape.z - 1 })}>下移</Button>
+                    <Button size="sm" variant="outline" onClick={() => setClipboard(selectedShape)}>复制</Button>
+                    <Button size="sm" variant="outline" onClick={() => clipboard && addShape(clipboard.kind, clipboard)}>粘贴</Button>
+                    <Button size="sm" variant="ghost" onClick={() => { setShapes((list) => list.filter((item) => item.id !== selected)); setSelected(null); }}>删除</Button>
+                  </div>
+                </div>
+              )}
             </Field>
 
             <Field label="素材">

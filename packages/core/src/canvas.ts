@@ -96,6 +96,25 @@ async function paintOp(
     ctx.restore();
     return;
   }
+  if (op.t === "poly") {
+    ctx.beginPath();
+    op.points.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    });
+    ctx.closePath();
+    if (op.fill) {
+      ctx.fillStyle = op.fill;
+      ctx.fill();
+    }
+    if (op.stroke) {
+      ctx.strokeStyle = op.stroke;
+      ctx.lineWidth = op.sw ?? 1;
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
   if (op.t === "image" && loadImage) {
     const image = await loadImage(op.src);
     ctx.save();

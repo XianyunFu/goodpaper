@@ -174,6 +174,19 @@ async function drawOp(
     }
     return;
   }
+  if (op.t === "poly" && op.points.length > 1) {
+    const path = op.points.map((point, index) => `${index === 0 ? "M" : "L"} ${X(point.x)} ${X(point.y)}`).join(" ") + " Z";
+    page.drawSvgPath(path, {
+      x: 0,
+      y: page.getHeight(),
+      color: op.fill ? hex(op.fill) : undefined,
+      borderColor: op.stroke ? hex(op.stroke) : undefined,
+      borderWidth: op.stroke ? X(op.sw ?? 1) : undefined,
+      opacity: op.opacity,
+      borderOpacity: op.opacity,
+    });
+    return;
+  }
   if (op.t === "image") {
     const png = await rasterize(op.src, Math.max(2, Math.round(op.w)), Math.max(2, Math.round(op.h)));
     const image = await doc.embedPng(png);

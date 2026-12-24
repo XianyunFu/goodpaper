@@ -1,6 +1,7 @@
 import type { DotShape, LineStyle, PageBuilder, PaperModule, PaperStockId, ParamValue } from "./types";
 import { contentBox } from "./page";
 import { getStock } from "./texture";
+import { applyVariant } from "./variants";
 
 function num(params: Record<string, ParamValue>, key: string, fallback: number): number {
   const value = params[key];
@@ -347,10 +348,13 @@ export function drawPaper(
   const paper = getPaper(paperId);
   const merged = { ...paper.defaults, ...params };
   if (!merged.lineColor) merged.lineColor = page.theme.line;
+  if (merged.variant === "major") merged.gridMajor = true;
+  if (merged.variant === "wide") page.style.cueRatio = 0.38;
   const stock = getStock(stockId);
   page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: stock.color });
   page.ops.push({ t: "texture", kind: stock.id, intensity: texture, seed: 17 });
   paper.draw(page, merged);
+  applyVariant(page, paperId, merged);
   if (page.style.borderOn) {
     const margin = page.mm(num(merged, "marginMm", 12));
     page.rect({

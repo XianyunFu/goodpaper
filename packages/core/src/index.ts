@@ -11,6 +11,8 @@ export * from "./filename";
 export * from "./stickers";
 export * from "./texture";
 export * from "./recommend";
+export * from "./shapes";
+export * from "./variants";
 
 export const CATEGORIES = [
   { id: "study", name: "日常学习", blurb: "康奈尔、错题和课堂笔记" },

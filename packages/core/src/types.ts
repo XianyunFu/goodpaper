@@ -106,7 +106,8 @@ export type DrawOp =
       align?: "left" | "center" | "right";
       tracking?: number;
     }
-  | { t: "image"; src: string; x: number; y: number; w: number; h: number; rotation: number; opacity?: number };
+  | { t: "image"; src: string; x: number; y: number; w: number; h: number; rotation: number; opacity?: number }
+  | { t: "poly"; points: { x: number; y: number }[]; fill?: string; stroke?: string; sw?: number; opacity?: number };
 
 export interface PageModel {
   id: string;

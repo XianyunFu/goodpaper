@@ -26,24 +26,29 @@ export async function rasterize(src: string, width: number, height: number): Pro
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-export async function loadFonts() {
-  const names = [
-    ["sans", "/fonts/NotoSansSC-Regular.ttf"],
-    ["sansBold", "/fonts/NotoSansSC-SemiBold.ttf"],
-    ["serif", "/fonts/NotoSerifSC-Medium.ttf"],
-    ["serifBold", "/fonts/NotoSerifSC-Bold.ttf"],
-  ] as const;
-  const entries = await Promise.all(names.map(async ([key, url]) => {
-    const response = await fetch(url);
+export const BUILTIN_FONTS = [
+  { id: "sans", name: "思源黑体", license: "SIL OFL", url: "/fonts/NotoSansSC-Regular.ttf" },
+  { id: "sansBold", name: "思源黑体粗", license: "SIL OFL", url: "/fonts/NotoSansSC-SemiBold.ttf" },
+  { id: "serif", name: "思源宋体", license: "SIL OFL", url: "/fonts/NotoSerifSC-Medium.ttf" },
+  { id: "serifBold", name: "思源宋体粗", license: "SIL OFL", url: "/fonts/NotoSerifSC-Bold.ttf" },
+  { id: "wenkai", name: "霞鹜文楷", license: "SIL OFL", url: "/fonts/LXGWWenKai-Regular.ttf" },
+  { id: "kuaile", name: "站酷快乐体", license: "SIL OFL", url: "/fonts/ZCOOLKuaiLe-Regular.ttf" },
+] as const;
+
+export async function loadFonts(extra: Record<string, ArrayBuffer> = {}) {
+  const entries = await Promise.all(BUILTIN_FONTS.map(async (font) => {
+    const response = await fetch(font.url);
     if (!response.ok) throw new Error("字体加载失败");
-    return [key, await response.arrayBuffer()] as const;
+    return [font.id, await response.arrayBuffer()] as const;
   }));
-  return Object.fromEntries(entries) as {
-    sans: ArrayBuffer;
-    sansBold: ArrayBuffer;
-    serif: ArrayBuffer;
-    serifBold: ArrayBuffer;
-  };
+  return { ...Object.fromEntries(entries), ...extra };
+}
+
+export async function registerFont(id: string, family: string, bytes: ArrayBuffer) {
+  const face = new FontFace(family, bytes);
+  await face.load();
+  document.fonts.add(face);
+  return id;
 }
 
 export function downloadBlob(blob: Blob, filename: string) {

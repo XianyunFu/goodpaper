@@ -1,12 +1,31 @@
-import type { DrawOp, LinkArea, PageBuilder, PageModel, PageSpec, Theme } from "./types";
+import type { DrawOp, LinkArea, PageBuilder, PageModel, PageSpec, PageStyle, Theme } from "./types";
 
-export function createPage(spec: PageSpec, theme: Theme): PageBuilder {
+export const DEFAULT_STYLE: PageStyle = {
+  titles: {},
+  hidden: [],
+  titleFont: "serif",
+  bodyFont: "sans",
+  titleScale: 1,
+  bodyScale: 1,
+  titleColor: "",
+  bodyColor: "",
+  borderOn: false,
+  borderColor: "",
+  borderWidth: 1.2,
+  borderRadius: 0,
+  cueRatio: 0.28,
+  summaryRatio: 0.16,
+  ruleColor: "",
+};
+
+export function createPage(spec: PageSpec, theme: Theme, style: PageStyle = DEFAULT_STYLE): PageBuilder {
   const ops: DrawOp[] = [];
   const links: LinkArea[] = [];
   const mm = (value: number) => (value / 25.4) * spec.dpi;
   return {
     spec,
     theme,
+    style,
     width: spec.widthPx,
     height: spec.heightPx,
     ops,

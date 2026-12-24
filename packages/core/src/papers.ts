@@ -52,19 +52,42 @@ function frame(page: PageBuilder, params: Record<string, ParamValue>) {
   };
 }
 
-function header(page: PageBuilder, title: string, params: Record<string, ParamValue>) {
-  const box = frame(page, params);
+function label(page: PageBuilder, slot: string, fallback: string) {
+  if (page.style.hidden.includes(slot)) return "";
+  return page.style.titles[slot] ?? fallback;
+}
+
+function write(
+  page: PageBuilder,
+  slot: string,
+  fallback: string,
+  x: number,
+  y: number,
+  size: number,
+  role: "title" | "body",
+  extra: { align?: "left" | "center" | "right"; tracking?: number; weight?: 400 | 500 | 600 | 700 } = {},
+) {
+  const text = label(page, slot, fallback);
+  if (!text) return;
+  const scale = role === "title" ? page.style.titleScale : page.style.bodyScale;
   page.text({
     t: "text",
-    x: box.x,
-    y: box.margin + page.mm(2),
-    text: title,
-    size: page.mm(4.2),
-    color: page.theme.ink,
-    font: "serif",
-    weight: 500,
-    tracking: page.mm(0.35),
+    x,
+    y,
+    text,
+    size: size * scale,
+    color: (role === "title" ? page.style.titleColor : page.style.bodyColor) || page.theme.ink,
+    font: role === "title" ? page.style.titleFont : page.style.bodyFont,
+    weight: extra.weight ?? (role === "title" ? 500 : 400),
+    align: extra.align,
+    tracking: extra.tracking,
+    slot,
   });
+}
+
+function header(page: PageBuilder, title: string, params: Record<string, ParamValue>) {
+  const box = frame(page, params);
+  write(page, "title", title, box.x, box.margin + page.mm(2), page.mm(4.2), "title", { tracking: page.mm(0.35) });
   page.line({
     t: "line",
     x1: box.x,
@@ -192,15 +215,16 @@ export const PAPERS: PaperModule[] = [
       const box = header(page, "康奈尔笔记", params);
       const color = lineColor(page, params) || page.theme.line;
       const sw = stroke(page, params);
-      const cue = box.w * 0.28;
-      const summary = page.mm(28);
+      const cue = box.w * page.style.cueRatio;
+      const summary = box.h * page.style.summaryRatio;
       const bodyBottom = box.y + box.h - summary;
-      page.rect({ t: "rect", x: box.x, y: box.y, w: box.w, h: box.h, stroke: page.theme.accent, sw: sw + 0.4 });
-      page.line({ t: "line", x1: box.x + cue, y1: box.y, x2: box.x + cue, y2: bodyBottom, color: page.theme.accent, sw });
-      page.line({ t: "line", x1: box.x, y1: bodyBottom, x2: box.x + box.w, y2: bodyBottom, color: page.theme.accent, sw });
-      page.text({ t: "text", x: box.x + page.mm(2), y: box.y + page.mm(2), text: "线索", size: page.mm(3.2), color: page.theme.muted, font: "sans", tracking: page.mm(0.4) });
-      page.text({ t: "text", x: box.x + cue + page.mm(2), y: box.y + page.mm(2), text: "笔记", size: page.mm(3.2), color: page.theme.muted, font: "sans", tracking: page.mm(0.4) });
-      page.text({ t: "text", x: box.x + page.mm(2), y: bodyBottom + page.mm(2), text: "总结", size: page.mm(3.2), color: page.theme.muted, font: "sans", tracking: page.mm(0.4) });
+      const rule = page.style.ruleColor || page.theme.accent;
+      page.rect({ t: "rect", x: box.x, y: box.y, w: box.w, h: box.h, stroke: rule, sw: sw + 0.4 });
+      page.line({ t: "line", x1: box.x + cue, y1: box.y, x2: box.x + cue, y2: bodyBottom, color: rule, sw });
+      page.line({ t: "line", x1: box.x, y1: bodyBottom, x2: box.x + box.w, y2: bodyBottom, color: rule, sw });
+      write(page, "cue", "线索", box.x + page.mm(2), box.y + page.mm(2), page.mm(3.2), "body", { tracking: page.mm(0.4) });
+      write(page, "notes", "笔记", box.x + cue + page.mm(2), box.y + page.mm(2), page.mm(3.2), "body", { tracking: page.mm(0.4) });
+      write(page, "summary", "总结", box.x + page.mm(2), bodyBottom + page.mm(2), page.mm(3.2), "body", { tracking: page.mm(0.4) });
       const gap = page.mm(num(params, "spacingMm", 8));
       for (let y = box.y + gap + page.mm(4); y < bodyBottom - page.mm(2); y += gap) {
         page.line({ t: "line", x1: box.x + cue + page.mm(2), y1: y, x2: box.x + box.w - page.mm(2), y2: y, color, sw });
@@ -218,9 +242,13 @@ export const PAPERS: PaperModule[] = [
       const box = header(page, "错题整理", params);
       const color = lineColor(page, params) || page.theme.line;
       const sw = stroke(page, params);
-      const labels = ["题目", "错因", "订正"];
+      const labels = [
+        ["q", "题目"],
+        ["cause", "错因"],
+        ["fix", "订正"],
+      ] as const;
       const rowH = box.h / 3;
-      labels.forEach((label, index) => {
+      labels.forEach(([slot, fallback], index) => {
         const y = box.y + rowH * index;
         page.rect({
           t: "rect",
@@ -240,16 +268,7 @@ export const PAPERS: PaperModule[] = [
           h: page.mm(7),
           fill: page.theme.accentSoft,
         });
-        page.text({
-          t: "text",
-          x: box.x + page.mm(2.2),
-          y: y + page.mm(1.4),
-          text: label,
-          size: page.mm(3.1),
-          color: page.theme.ink,
-          font: "sans",
-          weight: 600,
-        });
+        write(page, slot, fallback, box.x + page.mm(2.2), y + page.mm(1.4), page.mm(3.1), "body", { weight: 600 });
       });
     },
   },
@@ -264,20 +283,20 @@ export const PAPERS: PaperModule[] = [
       const box = header(page, "会议记录", params);
       const color = lineColor(page, params) || page.theme.line;
       const sw = stroke(page, params);
-      const meta = ["会议", "时间", "出席"];
-      meta.forEach((label, index) => {
+      const meta = [["meet", "会议"], ["time", "时间"], ["attend", "出席"]] as const;
+      meta.forEach(([slot, fallback], index) => {
         const y = box.y + index * page.mm(9);
-        page.text({ t: "text", x: box.x, y, text: label, size: page.mm(3.2), color: page.theme.muted, font: "sans" });
+        write(page, slot, fallback, box.x, y, page.mm(3.2), "body");
         page.line({ t: "line", x1: box.x + page.mm(14), y1: y + page.mm(4.2), x2: box.x + box.w, y2: y + page.mm(4.2), color, sw });
       });
       const top = box.y + page.mm(30);
-      page.text({ t: "text", x: box.x, y: top, text: "讨论", size: page.mm(3.4), color: page.theme.accent, font: "serif", weight: 500, tracking: page.mm(0.3) });
+      write(page, "discuss", "讨论", box.x, top, page.mm(3.4), "title", { tracking: page.mm(0.3) });
       const gap = page.mm(num(params, "spacingMm", 8));
       const split = box.y + box.h - page.mm(42);
       for (let y = top + gap; y < split; y += gap) {
         page.line({ t: "line", x1: box.x, y1: y, x2: box.x + box.w, y2: y, color, sw });
       }
-      page.text({ t: "text", x: box.x, y: split + page.mm(3), text: "决议与待办", size: page.mm(3.4), color: page.theme.accent, font: "serif", weight: 500 });
+      write(page, "decision", "决议与待办", box.x, split + page.mm(3), page.mm(3.4), "title");
       for (let i = 0; i < 4; i += 1) {
         const y = split + page.mm(12) + i * page.mm(7);
         page.rect({ t: "rect", x: box.x, y, w: page.mm(4.2), h: page.mm(4.2), stroke: page.theme.accent, sw });
@@ -297,7 +316,7 @@ export const PAPERS: PaperModule[] = [
       const color = lineColor(page, params) || page.theme.line;
       const sw = stroke(page, params);
       page.rect({ t: "rect", x: box.x, y: box.y, w: box.w, h: page.mm(22), fill: page.theme.accentSoft, r: page.mm(1.5) });
-      page.text({ t: "text", x: box.x + page.mm(3), y: box.y + page.mm(3), text: "今日重点", size: page.mm(3.3), color: page.theme.ink, font: "serif", weight: 500 });
+      write(page, "focus", "今日重点", box.x + page.mm(3), box.y + page.mm(3), page.mm(3.3), "title");
       page.line({ t: "line", x1: box.x + page.mm(3), y1: box.y + page.mm(14), x2: box.x + box.w - page.mm(3), y2: box.y + page.mm(14), color: page.theme.line, sw });
       const start = box.y + page.mm(30);
       for (let i = 0; i < 12; i += 1) {
@@ -332,6 +351,19 @@ export function drawPaper(
   page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: stock.color });
   page.ops.push({ t: "texture", kind: stock.id, intensity: texture, seed: 17 });
   paper.draw(page, merged);
+  if (page.style.borderOn) {
+    const margin = page.mm(num(merged, "marginMm", 12));
+    page.rect({
+      t: "rect",
+      x: margin * 0.45,
+      y: margin * 0.45,
+      w: page.width - margin * 0.9,
+      h: page.height - margin * 0.9,
+      stroke: page.style.borderColor || page.theme.accent,
+      sw: page.mm(page.style.borderWidth * 0.22),
+      r: page.mm(page.style.borderRadius),
+    });
+  }
 }
 
 export function withPaperTexture<T extends { background: string; ops: PageBuilder["ops"] }>(

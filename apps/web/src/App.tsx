@@ -22,6 +22,8 @@ import {
   type CategoryId,
   type Orientation,
   type PaperStockId,
+  DEFAULT_STYLE,
+  type PageStyle,
   type ParamValue,
   type UseScene,
   type StickerPlacement,
@@ -32,7 +34,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { downloadBlob, loadFonts, loadImage, rasterize } from "@/lib/assets";
+import { BUILTIN_FONTS, downloadBlob, loadFonts, loadImage, rasterize, registerFont } from "@/lib/assets";
 import { Guide } from "@/Guide";
 
 type Mode = "sheet" | "book";
@@ -76,6 +78,10 @@ export default function App() {
   const [scene, setScene] = useState<UseScene>("journal");
   const [stock, setStock] = useState<PaperStockId>("cream");
   const [texture, setTexture] = useState(0.4);
+  const [style, setStyle] = useState<PageStyle>({ ...DEFAULT_STYLE, titles: {}, hidden: [] });
+  const [editing, setEditing] = useState<string | null>(null);
+  const [customFonts, setCustomFonts] = useState<Record<string, ArrayBuffer>>({});
+  const [fontChoices, setFontChoices] = useState<{ id: string; name: string }[]>(BUILTIN_FONTS.map((font) => ({ id: font.id, name: font.name })));
   const [title, setTitle] = useState("手账本");
   const [owner, setOwner] = useState("");
   const [year, setYear] = useState(2027);
@@ -91,6 +97,7 @@ export default function App() {
   const [saved, setSaved] = useState<SavedConfig[]>(() => readSaved());
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ id: string; dx: number; dy: number } | null>(null);
+  const cornellDrag = useRef<"cue" | "summary" | null>(null);
 
   const baseTheme = customTheme ?? getTheme(themeId);
   const theme = themeForStock(baseTheme, stock);
@@ -111,9 +118,10 @@ export default function App() {
         includeDaily,
         stock,
         texture,
+        style,
       }, stickers);
     }
-    const page = createPage(spec, theme);
+    const page = createPage(spec, theme, style);
     drawPaper(page, paperId, params, stock, texture);
     stickers
       .slice()
@@ -130,7 +138,7 @@ export default function App() {
         });
       });
     return [finishPage("sheet", getPaper(paperId).name, page, theme.paper)];
-  }, [mode, spec, theme, category, year, dated, title, owner, includeDaily, paperId, params, stickers, stock, texture]);
+  }, [mode, spec, theme, category, year, dated, title, owner, includeDaily, paperId, params, stickers, stock, texture, style]);
 
   const current = pages[Math.min(pageIndex, pages.length - 1)] ?? pages[0];
 
@@ -166,7 +174,13 @@ export default function App() {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     document.fonts.ready.then(async () => {
       if (cancelled) return;
-      await paintPage(ctx, current, undefined, loadImage);
+      await paintPage(ctx, current, {
+        sans: '"Noto Sans SC", sans-serif',
+        serif: '"Noto Serif SC", serif',
+        wenkai: '"LXGW WenKai", serif',
+        kuaile: '"ZCOOL KuaiLe", sans-serif',
+        ...Object.fromEntries(fontChoices.filter((font) => font.id.startsWith("user-")).map((font) => [font.id, `"${font.id}"`])),
+      }, loadImage);
       const stickerOnPage = current.ops.some((op) => op.t === "image" && stickers.some((item) => item.id === selected && item.src === op.src && Math.abs(item.x - op.x) < 1 && Math.abs(item.y - op.y) < 1));
       if (selected && stickerOnPage) {
         const sticker = stickers.find((item) => item.id === selected);
@@ -182,7 +196,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [current, selected, stickers, theme.accent]);
+  }, [current, selected, stickers, theme.accent, fontChoices]);
 
   function choosePaper(id: string) {
     setPaperId(id);
@@ -221,6 +235,31 @@ export default function App() {
 
   function onPointerDown(event: React.PointerEvent<HTMLCanvasElement>) {
     const point = pointerPos(event);
+    const titleHit = current?.ops.find((op) => op.t === "text" && op.slot && point.x >= op.x - 8 && point.x <= op.x + Math.max(80, op.text.length * op.size) && point.y >= op.y - 4 && point.y <= op.y + op.size + 8);
+    if (titleHit && titleHit.t === "text" && titleHit.slot) {
+      setEditing(titleHit.slot);
+      setSelected(null);
+      return;
+    }
+    if (mode === "sheet" && paperId === "cornell") {
+      const margin = (Number(params.marginMm ?? 12) / 25.4) * spec.dpi;
+      const boxX = margin;
+      const boxW = spec.widthPx - margin * 2;
+      const boxY = margin + (10 / 25.4) * spec.dpi;
+      const boxH = spec.heightPx - margin * 2 - (10 / 25.4) * spec.dpi;
+      const cueX = boxX + boxW * style.cueRatio;
+      const summaryY = boxY + boxH - boxH * style.summaryRatio;
+      if (Math.abs(point.x - cueX) < 18 && point.y > boxY && point.y < summaryY) {
+        cornellDrag.current = "cue";
+        event.currentTarget.setPointerCapture(event.pointerId);
+        return;
+      }
+      if (Math.abs(point.y - summaryY) < 18 && point.x > boxX && point.x < boxX + boxW) {
+        cornellDrag.current = "summary";
+        event.currentTarget.setPointerCapture(event.pointerId);
+        return;
+      }
+    }
     const hit = [...stickers].reverse().find((item) =>
       point.x >= item.x && point.x <= item.x + item.w && point.y >= item.y && point.y <= item.y + item.h,
     );
@@ -234,6 +273,22 @@ export default function App() {
   }
 
   function onPointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (cornellDrag.current) {
+      const point = pointerPos(event);
+      const margin = (Number(params.marginMm ?? 12) / 25.4) * spec.dpi;
+      const boxX = margin;
+      const boxW = spec.widthPx - margin * 2;
+      const boxY = margin + (10 / 25.4) * spec.dpi;
+      const boxH = spec.heightPx - margin * 2 - (10 / 25.4) * spec.dpi;
+      if (cornellDrag.current === "cue") {
+        const ratio = Math.min(0.42, Math.max(0.18, (point.x - boxX) / boxW));
+        setStyle((prev) => ({ ...prev, cueRatio: ratio }));
+      } else {
+        const ratio = Math.min(0.28, Math.max(0.1, (boxY + boxH - point.y) / boxH));
+        setStyle((prev) => ({ ...prev, summaryRatio: ratio }));
+      }
+      return;
+    }
     if (!drag.current) return;
     const point = pointerPos(event);
     const { id, dx, dy } = drag.current;
@@ -250,7 +305,7 @@ export default function App() {
         const blob = await pageToPngBlob(current, loadImage);
         downloadBlob(blob, exportFilename(spec.deviceName, templateName, "png"));
       } else {
-        const fonts = await loadFonts();
+        const fonts = await loadFonts(customFonts);
         const bytes = await exportPdf({
           pages: mode === "book" ? pages : [current],
           dpi: spec.dpi,
@@ -454,13 +509,33 @@ export default function App() {
                 </div>
               )}
             </div>
+            {editing && (
+              <div className="mb-3 flex gap-2">
+                <Input value={style.titles[editing] ?? ""} placeholder="改标题，留空则用原来的字" onChange={(event) => setStyle({ ...style, titles: { ...style.titles, [editing]: event.target.value } })} />
+                <Button variant="outline" onClick={() => setStyle({ ...style, hidden: style.hidden.includes(editing) ? style.hidden.filter((slot) => slot !== editing) : [...style.hidden, editing] })}>{style.hidden.includes(editing) ? "显示" : "隐藏"}</Button>
+                <Button variant="ghost" onClick={() => setEditing(null)}>完成</Button>
+              </div>
+            )}
             <div className="flex justify-center overflow-auto">
               <canvas
                 ref={canvasRef}
                 className="paper-shadow max-h-[78vh] w-auto max-w-full bg-white object-contain"
                 onPointerDown={onPointerDown}
+                onDoubleClick={(event) => {
+                  const canvas = canvasRef.current;
+                  if (!canvas || !current) return;
+                  const rect = canvas.getBoundingClientRect();
+                  const point = {
+                    x: ((event.clientX - rect.left) / rect.width) * spec.widthPx,
+                    y: ((event.clientY - rect.top) / rect.height) * spec.heightPx,
+                  };
+                  const hit = current.ops.find((op) => op.t === "text" && op.slot && point.x >= op.x - 8 && point.x <= op.x + Math.max(80, op.text.length * op.size) && point.y >= op.y - 4 && point.y <= op.y + op.size + 8);
+                  if (hit && hit.t === "text" && hit.slot) {
+                    setStyle((prev) => ({ ...prev, hidden: prev.hidden.includes(hit.slot!) ? prev.hidden.filter((slot) => slot !== hit.slot) : [...prev.hidden, hit.slot!] }));
+                  }
+                }}
                 onPointerMove={onPointerMove}
-                onPointerUp={() => { drag.current = null; }}
+                onPointerUp={() => { drag.current = null; cornellDrag.current = null; }}
               />
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -537,6 +612,60 @@ export default function App() {
                 <p className="text-xs text-[#7a6d62]">双击某一项，回到这项的默认值。</p>
               </Field>
             )}
+
+            <Field label="字体与边框">
+              <label className="text-xs text-[#7a6d62]">标题字体</label>
+              <select className="mb-2 h-9 w-full rounded-lg border border-[#e3d7c8] bg-white px-2 text-sm" value={style.titleFont} onChange={(event) => setStyle({ ...style, titleFont: event.target.value })}>
+                {fontChoices.filter((font) => !font.id.endsWith("Bold")).map((font) => <option key={font.id} value={font.id}>{font.name}</option>)}
+              </select>
+              <label className="text-xs text-[#7a6d62]">正文字体</label>
+              <select className="mb-2 h-9 w-full rounded-lg border border-[#e3d7c8] bg-white px-2 text-sm" value={style.bodyFont} onChange={(event) => setStyle({ ...style, bodyFont: event.target.value })}>
+                {fontChoices.filter((font) => !font.id.endsWith("Bold")).map((font) => <option key={font.id} value={font.id}>{font.name}</option>)}
+              </select>
+              <div className="mb-1 flex justify-between text-xs text-[#7a6d62]"><span>标题字号</span><span>{style.titleScale.toFixed(2)}</span></div>
+              <Slider min={0.7} max={1.6} step={0.05} value={[style.titleScale]} onValueChange={(value) => setStyle({ ...style, titleScale: Array.isArray(value) ? value[0] : value })} />
+              <div className="mb-1 mt-2 flex justify-between text-xs text-[#7a6d62]"><span>正文字号</span><span>{style.bodyScale.toFixed(2)}</span></div>
+              <Slider min={0.7} max={1.6} step={0.05} value={[style.bodyScale]} onValueChange={(value) => setStyle({ ...style, bodyScale: Array.isArray(value) ? value[0] : value })} />
+              <div className="mt-2 flex gap-3 text-xs">
+                <label>标题色 <input type="color" value={style.titleColor || theme.ink} onChange={(event) => setStyle({ ...style, titleColor: event.target.value })} /></label>
+                <label>正文色 <input type="color" value={style.bodyColor || theme.ink} onChange={(event) => setStyle({ ...style, bodyColor: event.target.value })} /></label>
+              </div>
+              <label className="mt-2 flex h-8 cursor-pointer items-center justify-center rounded-lg border border-dashed border-[#e3d7c8] text-xs">
+                上传字体，只留在这台电脑
+                <input type="file" accept=".ttf,.otf" className="hidden" onChange={async (event) => {
+                  const file = event.target.files?.[0];
+                  if (!file) return;
+                  const bytes = await file.arrayBuffer();
+                  const id = `user-${Date.now()}`;
+                  await registerFont(id, id, bytes);
+                  setCustomFonts((prev) => ({ ...prev, [id]: bytes }));
+                  setFontChoices((prev) => [...prev, { id, name: file.name }]);
+                  setStyle((prev) => ({ ...prev, titleFont: id }));
+                }} />
+              </label>
+              <p className="mt-2 text-xs leading-5 text-[#7a6d62]">思源黑体、思源宋体、霞鹜文楷、站酷快乐体均为 SIL OFL，可商用。许可全文在字体目录。</p>
+              <div className="mt-3 flex items-center justify-between text-sm">
+                <span>纸面边框</span>
+                <Switch checked={style.borderOn} onCheckedChange={(checked) => setStyle({ ...style, borderOn: checked })} />
+              </div>
+              {style.borderOn && (
+                <div className="mt-2 space-y-2">
+                  <input type="color" value={style.borderColor || theme.accent} onChange={(event) => setStyle({ ...style, borderColor: event.target.value })} />
+                  <Slider min={0.6} max={4} step={0.1} value={[style.borderWidth]} onValueChange={(value) => setStyle({ ...style, borderWidth: Array.isArray(value) ? value[0] : value })} />
+                  <Slider min={0} max={8} step={0.5} value={[style.borderRadius]} onValueChange={(value) => setStyle({ ...style, borderRadius: Array.isArray(value) ? value[0] : value })} />
+                </div>
+              )}
+              {paperId === "cornell" && mode === "sheet" && (
+                <div className="mt-3 space-y-2">
+                  <div className="flex justify-between text-xs text-[#7a6d62]"><span>线索栏比例</span><span>{Math.round(style.cueRatio * 100)}%</span></div>
+                  <Slider min={0.18} max={0.42} step={0.01} value={[style.cueRatio]} onValueChange={(value) => setStyle({ ...style, cueRatio: Array.isArray(value) ? value[0] : value })} />
+                  <div className="flex justify-between text-xs text-[#7a6d62]"><span>总结栏比例</span><span>{Math.round(style.summaryRatio * 100)}%</span></div>
+                  <Slider min={0.1} max={0.28} step={0.01} value={[style.summaryRatio]} onValueChange={(value) => setStyle({ ...style, summaryRatio: Array.isArray(value) ? value[0] : value })} />
+                  <label className="text-xs">栏线颜色 <input type="color" value={style.ruleColor || theme.accent} onChange={(event) => setStyle({ ...style, ruleColor: event.target.value })} /></label>
+                </div>
+              )}
+              <p className="mt-2 text-xs text-[#7a6d62]">点纸上的标题可以改字，双击可以隐藏。</p>
+            </Field>
 
             <Field label="素材">
               <div className="mb-2 flex flex-wrap gap-1">

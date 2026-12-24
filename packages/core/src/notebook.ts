@@ -1,5 +1,5 @@
 import { dayKey, daysInMonth, weekdayLabels, weekdayOf, weeksOfYear } from "./calendar";
-import { createPage, finishPage } from "./page";
+import { DEFAULT_STYLE, createPage, finishPage } from "./page";
 import { withPaperTexture } from "./papers";
 import { themeForStock } from "./texture";
 import type { CategoryId, NotebookOptions, PageModel, PageSpec, StickerPlacement, Theme } from "./types";
@@ -168,17 +168,18 @@ function push(state: BuildState, page: PageModel) {
 }
 
 function chrome(state: BuildState, title: string, active: string) {
-  const page = createPage(state.spec, state.theme);
+  const page = createPage(state.spec, state.theme, state.options.style ?? DEFAULT_STYLE);
   const tabW = page.mm(16);
   page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: state.theme.paper });
   page.text({
     t: "text",
     x: page.mm(12),
     y: page.mm(8),
-    text: title,
-    size: page.mm(4.4),
-    color: state.theme.ink,
-    font: "serif",
+    text: page.style.hidden.includes(`page:${title}`) ? "" : (page.style.titles[`page:${title}`] ?? title),
+    slot: `page:${title}`,
+    size: page.mm(4.4) * page.style.titleScale,
+    color: page.style.titleColor || state.theme.ink,
+    font: page.style.titleFont,
     weight: 500,
     tracking: page.mm(0.4),
   });

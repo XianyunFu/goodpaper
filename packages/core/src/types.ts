@@ -1,6 +1,6 @@
 export type CategoryId = "study" | "work" | "calendar" | "journal";
 export type Orientation = "portrait" | "landscape";
-export type FontRole = "sans" | "serif";
+export type FontRole = string;
 export type FontWeight = 400 | 500 | 600 | 700;
 
 export interface DevicePreset {
@@ -101,6 +101,7 @@ export type DrawOp =
       size: number;
       color: string;
       font: FontRole;
+      slot?: string;
       weight?: FontWeight;
       align?: "left" | "center" | "right";
       tracking?: number;
@@ -117,9 +118,28 @@ export interface PageModel {
   links: LinkArea[];
 }
 
+export interface PageStyle {
+  titles: Record<string, string>;
+  hidden: string[];
+  titleFont: string;
+  bodyFont: string;
+  titleScale: number;
+  bodyScale: number;
+  titleColor: string;
+  bodyColor: string;
+  borderOn: boolean;
+  borderColor: string;
+  borderWidth: number;
+  borderRadius: number;
+  cueRatio: number;
+  summaryRatio: number;
+  ruleColor: string;
+}
+
 export interface PageBuilder {
   spec: PageSpec;
   theme: Theme;
+  style: PageStyle;
   width: number;
   height: number;
   ops: DrawOp[];
@@ -133,12 +153,7 @@ export interface PageBuilder {
   link: (area: LinkArea) => void;
 }
 
-export interface FontPack {
-  sans: ArrayBuffer;
-  sansBold: ArrayBuffer;
-  serif: ArrayBuffer;
-  serifBold: ArrayBuffer;
-}
+export type FontPack = Record<string, ArrayBuffer>;
 
 export interface NotebookOptions {
   category: CategoryId;
@@ -150,4 +165,5 @@ export interface NotebookOptions {
   includeDaily: boolean;
   stock?: PaperStockId;
   texture?: number;
+  style?: PageStyle;
 }

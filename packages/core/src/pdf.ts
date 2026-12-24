@@ -19,10 +19,10 @@ export async function exportPdf(options: PdfExportOptions): Promise<Uint8Array> 
   doc.setProducer("GoodPaper");
   doc.setCreator("GoodPaper");
 
-  const sans = await doc.embedFont(options.fonts.sans, { subset: true });
-  const sansBold = await doc.embedFont(options.fonts.sansBold, { subset: true });
-  const serif = await doc.embedFont(options.fonts.serif, { subset: true });
-  const serifBold = await doc.embedFont(options.fonts.serifBold, { subset: true });
+  const embedded: Record<string, PDFFont> = {};
+  for (const [key, bytes] of Object.entries(options.fonts)) {
+    embedded[key] = await doc.embedFont(bytes, { subset: true });
+  }
 
   const pdfPages: PDFPage[] = [];
   const textures = new Map<string, Awaited<ReturnType<PDFDocument["embedPng"]>>>();
@@ -39,7 +39,7 @@ export async function exportPdf(options: PdfExportOptions): Promise<Uint8Array> 
       color: hex(page.background),
     });
     for (const op of page.ops) {
-      await drawOp(doc, pdfPage, op, options.dpi, page.height, { sans, sansBold, serif, serifBold }, options.rasterize, textures);
+      await drawOp(doc, pdfPage, op, options.dpi, page.height, embedded, options.rasterize, textures);
     }
   }
 
@@ -79,7 +79,7 @@ async function drawOp(
   op: DrawOp,
   dpi: number,
   pageHeightPx: number,
-  fonts: { sans: PDFFont; sansBold: PDFFont; serif: PDFFont; serifBold: PDFFont },
+  fonts: Record<string, PDFFont>,
   rasterize: PdfExportOptions["rasterize"],
   textures: Map<string, Awaited<ReturnType<PDFDocument["embedPng"]>>>,
 ) {
@@ -102,6 +102,18 @@ async function drawOp(
       textures.set(key, image);
     }
     page.drawImage(image, { x: 0, y: 0, width: page.getWidth(), height: page.getHeight() });
+    return;
+  }
+  if (op.t === "rect" && (op.r ?? 0) > 0) {
+    const r = Math.min(op.r ?? 0, op.w / 2, op.h / 2);
+    const path = roundedPath(X(op.x), Y(op.y + op.h), X(op.w), X(op.h), X(r));
+    page.drawSvgPath(path, {
+      color: op.fill ? hex(op.fill) : undefined,
+      borderColor: op.stroke ? hex(op.stroke) : undefined,
+      borderWidth: op.stroke ? X(op.sw ?? 1) : undefined,
+      opacity: op.opacity,
+      borderOpacity: op.opacity,
+    });
     return;
   }
   if (op.t === "rect") {
@@ -175,19 +187,19 @@ async function drawOp(
   }
 }
 
-function pickFont(
-  role: "sans" | "serif",
-  weight: number | undefined,
-  fonts: { sans: PDFFont; sansBold: PDFFont; serif: PDFFont; serifBold: PDFFont },
-) {
+function pickFont(role: string, weight: number | undefined, fonts: Record<string, PDFFont>) {
   const bold = (weight ?? 400) >= 600;
-  if (role === "serif") return bold ? fonts.serifBold : fonts.serif;
-  return bold ? fonts.sansBold : fonts.sans;
+  if (bold && fonts[`${role}Bold`]) return fonts[`${role}Bold`];
+  return fonts[role] ?? fonts.sans ?? Object.values(fonts)[0];
 }
 
 function measure(font: PDFFont, text: string, size: number, tracking: number) {
   if (!tracking) return font.widthOfTextAtSize(text, size);
   return [...text].reduce((sum, ch, i, arr) => sum + font.widthOfTextAtSize(ch, size) + (i < arr.length - 1 ? tracking : 0), 0);
+}
+
+function roundedPath(x: number, y: number, w: number, h: number, r: number) {
+  return `M ${x + r} ${y} H ${x + w - r} Q ${x + w} ${y} ${x + w} ${y + r} V ${y + h - r} Q ${x + w} ${y + h} ${x + w - r} ${y + h} H ${x + r} Q ${x} ${y + h} ${x} ${y + h - r} V ${y + r} Q ${x} ${y} ${x + r} ${y} Z`;
 }
 
 function hex(color: string) {

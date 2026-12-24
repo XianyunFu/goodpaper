@@ -1,14 +1,13 @@
 import { paintTexture } from "./texture";
 import type { DrawOp, PageModel } from "./types";
 
-export interface CanvasFontSet {
-  sans: string;
-  serif: string;
-}
+export type CanvasFontSet = Record<string, string>;
 
 const DEFAULT_FONTS: CanvasFontSet = {
   sans: '"Noto Sans SC", sans-serif',
   serif: '"Noto Serif SC", serif',
+  wenkai: '"LXGW WenKai", serif',
+  kuaile: '"ZCOOL KuaiLe", sans-serif',
 };
 
 export async function paintPage(
@@ -82,7 +81,7 @@ async function paintOp(
     return;
   }
   if (op.t === "text") {
-    const family = op.font === "serif" ? fonts.serif : fonts.sans;
+    const family = fonts[op.font] ?? (op.font === "serif" ? fonts.serif : fonts.sans) ?? DEFAULT_FONTS.sans;
     const weight = op.weight ?? (op.font === "serif" ? 500 : 400);
     ctx.font = `${weight} ${op.size}px ${family}`;
     ctx.fillStyle = op.color;

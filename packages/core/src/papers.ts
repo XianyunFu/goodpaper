@@ -109,8 +109,8 @@ export const PAPERS: PaperModule[] = [
     draw(page, params) {
       const box = header(page, "点阵笔记", params);
       const gap = page.mm(num(params, "spacingMm", 5.5));
-      const color = lineColor(page, params) || page.theme.line;
-      const r = Math.max(page.mm(0.28), stroke(page, params) * 0.85);
+      const color = lineColor(page, params) || page.theme.muted;
+      const r = Math.max(page.mm(0.32), stroke(page, params) * 0.9);
       for (let y = box.y; y <= box.y + box.h; y += gap) {
         for (let x = box.x; x <= box.x + box.w; x += gap) {
           page.circle({ t: "circle", x, y, r, fill: color });

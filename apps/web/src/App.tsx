@@ -131,6 +131,7 @@ export default function App() {
 
   useEffect(() => {
     setPageIndex(0);
+    setSelected(null);
   }, [mode, category, dated, includeDaily, deviceId, orientation]);
 
   useEffect(() => {
@@ -154,7 +155,8 @@ export default function App() {
     document.fonts.ready.then(async () => {
       if (cancelled) return;
       await paintPage(ctx, current, undefined, loadImage);
-      if (selected) {
+      const stickerOnPage = current.ops.some((op) => op.t === "image" && stickers.some((item) => item.id === selected && item.src === op.src && Math.abs(item.x - op.x) < 1 && Math.abs(item.y - op.y) < 1));
+      if (selected && stickerOnPage) {
         const sticker = stickers.find((item) => item.id === selected);
         if (sticker) {
           ctx.save();
@@ -331,7 +333,7 @@ export default function App() {
 
       {view === "studio" && (
         <main className="mx-auto grid max-w-[1440px] gap-4 px-4 py-4 lg:grid-cols-[320px_minmax(0,1fr)_280px]">
-          <section className="space-y-4 rounded-3xl border border-[#e3d7c8] bg-[#fbf7f1] p-4">
+          <section className="order-2 space-y-4 rounded-3xl border border-[#e3d7c8] bg-[#fbf7f1] p-4 lg:order-1">
             <div className="flex gap-2">
               <Button className="flex-1" variant={mode === "sheet" ? "default" : "outline"} onClick={() => setMode("sheet")}>单页纸面</Button>
               <Button className="flex-1" variant={mode === "book" ? "default" : "outline"} onClick={() => setMode("book")}>整本模板</Button>
@@ -427,7 +429,7 @@ export default function App() {
             )}
           </section>
 
-          <section className="rounded-3xl border border-[#e3d7c8] bg-[#f7f1e8] p-3">
+          <section className="order-1 rounded-3xl border border-[#e3d7c8] bg-[#f7f1e8] p-3 lg:order-2">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="font-serif text-xl">{current?.title}</p>
@@ -457,7 +459,7 @@ export default function App() {
             {status && <p className="mt-2 text-sm text-[#7a6d62]">{status}</p>}
           </section>
 
-          <aside className="space-y-4 rounded-3xl border border-[#e3d7c8] bg-[#fbf7f1] p-4">
+          <aside className="order-3 space-y-4 rounded-3xl border border-[#e3d7c8] bg-[#fbf7f1] p-4">
             {mode === "sheet" && (
               <Field label="参数">
                 {paper.schema.map((field) => (

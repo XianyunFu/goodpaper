@@ -29,17 +29,6 @@ export const PAPER_VARIANTS: PaperVariant[] = [
   { id: "split", paperId: "todo", name: "上下重点" },
 ];
 
-export const SCENE_PRESETS = [
-  { id: "class", name: "学生课堂", paperId: "cornell", variant: "full", category: "study" },
-  { id: "exam", name: "考研", paperId: "mistake", variant: "full", category: "study" },
-  { id: "teach", name: "教师备课", paperId: "lined", variant: "left", category: "study" },
-  { id: "meeting", name: "上班族会议", paperId: "meeting", variant: "full", category: "work" },
-  { id: "project", name: "项目管理", paperId: "todo", variant: "split", category: "work" },
-  { id: "journal", name: "手账日常", paperId: "dot", variant: "full", category: "journal" },
-  { id: "storyboard", name: "绘画分镜", paperId: "grid", variant: "split", category: "journal" },
-  { id: "reading", name: "读书笔记", paperId: "lined", variant: "cornell", category: "study" },
-] as const;
-
 export function applyVariant(page: PageBuilder, paperId: string, params: Record<string, ParamValue>) {
   const variant = String(params.variant || "full");
   const margin = page.mm(Number(params.marginMm ?? 12));

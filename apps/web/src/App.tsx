@@ -1,39 +1,39 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  CATEGORIES,
   DEVICES,
+  LAYOUT_DEFAULTS,
+  LAYOUTS,
   PAPER_STOCKS,
-  PAPERS,
+  SHAPE_LIBRARY,
   THEMES,
   USE_SCENES,
   buildNotebook,
   createPage,
-  drawPaper,
-  recommendParams,
-  themeForStock,
+  drawLayout,
+  drawLayoutInBox,
+  drawShape,
+  drawTextBox,
   exportFilename,
   exportPdf,
   finishPage,
-  getPaper,
+  getLayout,
+  getStock,
   getTheme,
+  indexCells,
   pageSpec,
   pageToPngBlob,
   paintPage,
-  type CategoryId,
+  recommendParams,
+  themeForStock,
   type Orientation,
   type PaperStockId,
-  DEFAULT_STYLE,
-  type PageStyle,
   type ParamValue,
-  type UseScene,
-  PAPER_VARIANTS,
-  SCENE_PRESETS,
-  SHAPE_LIBRARY,
-  drawShape,
   type ShapeKind,
   type ShapePlacement,
   type StickerPlacement,
+  type TextBox,
   type Theme,
+  type UseScene,
 } from "@goodpaper/core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,6 +45,8 @@ import { Guide } from "@/Guide";
 
 type Mode = "sheet" | "book";
 type View = "studio" | "guide" | "saved";
+type Nav = "paper" | "book" | "assets" | "shapes" | "text";
+type Tool = "select" | "text";
 
 interface SavedConfig {
   id: string;
@@ -53,12 +55,10 @@ interface SavedConfig {
   deviceId: string;
   orientation: Orientation;
   themeId: string;
-  category: CategoryId;
   mode: Mode;
-  paperId: string;
+  layoutId: string;
   params: Record<string, ParamValue>;
   title: string;
-  owner: string;
 }
 
 interface StickerItem {
@@ -68,111 +68,112 @@ interface StickerItem {
   src: string;
 }
 
-const SAVE_KEY = "goodpaper.saved.v1";
+const SAVE_KEY = "goodpaper.saved.v2";
+const FONT_MAP = {
+  sans: '"Noto Sans SC", sans-serif',
+  serif: '"Noto Serif SC", serif',
+  wenkai: '"LXGW WenKai", serif',
+  kuaile: '"ZCOOL KuaiLe", sans-serif',
+};
 
 export default function App() {
   const [view, setView] = useState<View>("studio");
   const [mode, setMode] = useState<Mode>("sheet");
-  const [category, setCategory] = useState<CategoryId>("journal");
+  const [nav, setNav] = useState<Nav>("paper");
+  const [tool, setTool] = useState<Tool>("select");
+  const [picking, setPicking] = useState(true);
   const [deviceId, setDeviceId] = useState("ipad-pro-13");
   const [orientation, setOrientation] = useState<Orientation>("portrait");
-  const [custom, setCustom] = useState({ widthPx: 1860, heightPx: 2480, dpi: 300 });
   const [themeId, setThemeId] = useState("cream");
   const [customTheme, setCustomTheme] = useState<Theme | null>(null);
-  const [paperId, setPaperId] = useState("dot");
-  const [params, setParams] = useState<Record<string, ParamValue>>({ ...getPaper("dot").defaults });
+  const [layoutId, setLayoutId] = useState("grid-full");
+  const [params, setParams] = useState<Record<string, ParamValue>>({ ...LAYOUT_DEFAULTS, splitRatio: 0.5 });
   const [scene, setScene] = useState<UseScene>("journal");
   const [stock, setStock] = useState<PaperStockId>("cream");
   const [texture, setTexture] = useState(0.4);
-  const [style, setStyle] = useState<PageStyle>({ ...DEFAULT_STYLE, titles: {}, hidden: [] });
-  const [editing, setEditing] = useState<string | null>(null);
+  const [textBoxes, setTextBoxes] = useState<TextBox[]>([]);
+  const [editingBox, setEditingBox] = useState<string | null>(null);
   const [customFonts, setCustomFonts] = useState<Record<string, ArrayBuffer>>({});
   const [fontChoices, setFontChoices] = useState<{ id: string; name: string }[]>(BUILTIN_FONTS.map((font) => ({ id: font.id, name: font.name })));
-  const [title, setTitle] = useState("手账本");
+  const [title, setTitle] = useState("NOTEBOOK");
   const [owner, setOwner] = useState("");
   const [year, setYear] = useState(2027);
   const [dated, setDated] = useState(true);
-  const [includeDaily, setIncludeDaily] = useState(false);
-  const [coverLayout, setCoverLayout] = useState<"illustration" | "painting" | "band" | "minimal">("illustration");
-  const [coverImage, setCoverImage] = useState("/covers/starry-night.jpg");
-  const [subtitle, setSubtitle] = useState("把一年写成可以翻的书");
-  const [bandText, setBandText] = useState("好纸 · 可书写的一年");
-  const [spineColor, setSpineColor] = useState("#C4785A");
-  const [tocCount, setTocCount] = useState<10 | 20 | 30>(20);
-  const [logoSrc, setLogoSrc] = useState("");
-  const [logoPos, setLogoPos] = useState<"tl" | "tc" | "tr" | "ml" | "mc" | "mr" | "bl" | "bc" | "br">("br");
-  const [logoSize, setLogoSize] = useState(0.08);
-  const [logoOpacity, setLogoOpacity] = useState(0.85);
-  const [logoScope, setLogoScope] = useState<"inner" | "all">("inner");
-  const [showHeader, setShowHeader] = useState(false);
+  const [coverLayout, setCoverLayout] = useState<"illustration" | "painting">("painting");
+  const [coverImage, setCoverImage] = useState("/covers/bridge.jpg");
+  const [coverImageBottom, setCoverImageBottom] = useState("/covers/lilies.jpg");
+  const [subtitle, setSubtitle] = useState("the power of dream");
+  const [bandText, setBandText] = useState("好纸手账");
+  const [spineColor, setSpineColor] = useState("#6E8B74");
+  const [chapterName, setChapterName] = useState("春日笔记");
+  const [seriesName, setSeriesName] = useState("好纸");
+  const [headerAlign, setHeaderAlign] = useState<"left" | "center">("left");
+  const [logoSrc, setLogoSrc] = useState("/logos/mascot.svg");
+  const [logoSize, setLogoSize] = useState(0.1);
   const [shapes, setShapes] = useState<ShapePlacement[]>([]);
-  const [clipboard, setClipboard] = useState<ShapePlacement | null>(null);
-  const [uiTheme, setUiTheme] = useState<"system" | "light" | "dark">("system");
+  const [uiTheme, setUiTheme] = useState<"light" | "dark">("light");
   const [pageIndex, setPageIndex] = useState(0);
   const [stickers, setStickers] = useState<StickerPlacement[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [library, setLibrary] = useState<StickerItem[]>([]);
-  const [stickerFilter, setStickerFilter] = useState("全部");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<SavedConfig[]>(() => readSaved());
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const drag = useRef<{ id: string; dx: number; dy: number } | null>(null);
-  const cornellDrag = useRef<"cue" | "summary" | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: string; kind: "move" | "scale" | "rotate" | "split" | "summary"; dx: number; dy: number } | null>(null);
 
-  const baseTheme = customTheme ?? getTheme(themeId);
-  const theme = themeForStock(baseTheme, stock);
-  const spec = useMemo(
-    () => pageSpec(deviceId, orientation, deviceId === "custom" ? custom : undefined),
-    [deviceId, orientation, custom],
-  );
+  const theme = themeForStock(customTheme ?? getTheme(themeId), stock);
+  const spec = useMemo(() => pageSpec(deviceId, orientation), [deviceId, orientation]);
+  const layout = getLayout(layoutId);
 
   const pages = useMemo(() => {
     if (mode === "book") {
       return buildNotebook(spec, theme, {
-        category,
+        category: "journal",
         year,
         dated,
         weekStartsOn: 1,
         title,
         owner,
-        includeDaily,
+        includeDaily: false,
         stock,
         texture,
-        style,
         coverLayout,
         coverImage,
+        coverImageBottom,
         subtitle,
         bandText,
         spineColor,
-        tocCount,
         logoSrc,
-        logoPos,
         logoSize,
-        logoOpacity,
-        logoScope,
-        showHeader,
-      }, stickers);
+        chapterName,
+        seriesName,
+        headerAlign,
+        layoutId,
+        layoutParams: params,
+        showHeader: true,
+      });
     }
-    const page = createPage(spec, theme, style);
-    drawPaper(page, paperId, params, stock, texture);
-    [...stickers.map((item) => ({ z: item.z, draw: () => page.image({ t: "image", src: item.src, x: item.x, y: item.y, w: item.w, h: item.h, rotation: item.rotation }) })), ...shapes.map((item) => ({ z: item.z, draw: () => drawShape(page, item) }))]
+    if (picking) return [buildIndexPage(spec, theme, stock, texture, params)];
+    const page = createPage(spec, theme);
+    const stockInfo = getStock(stock);
+    page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: stockInfo.color });
+    page.ops.push({ t: "texture", kind: stock, intensity: texture, seed: 17 });
+    drawLayout(page, layoutId, params);
+    [...textBoxes.map((item) => ({ z: item.z, draw: () => drawTextBox(page, item) })), ...stickers.map((item) => ({ z: item.z, draw: () => page.image({ t: "image", src: item.src, x: item.x, y: item.y, w: item.w, h: item.h, rotation: item.rotation }) })), ...shapes.map((item) => ({ z: item.z, draw: () => drawShape(page, item) }))]
       .sort((a, b) => a.z - b.z)
       .forEach((item) => item.draw());
-    return [finishPage("sheet", getPaper(paperId).name, page, theme.paper)];
-  }, [mode, spec, theme, category, year, dated, title, owner, includeDaily, paperId, params, stickers, shapes, stock, texture, style, coverLayout, coverImage, subtitle, bandText, spineColor, tocCount, logoSrc, logoPos, logoSize, logoOpacity, logoScope, showHeader]);
+    return [finishPage("sheet", layout.name, page, theme.paper)];
+  }, [mode, picking, spec, theme, year, dated, title, owner, stock, texture, coverLayout, coverImage, coverImageBottom, subtitle, bandText, spineColor, logoSrc, logoSize, chapterName, seriesName, headerAlign, layoutId, params, textBoxes, stickers, shapes, layout.name]);
 
   const current = pages[Math.min(pageIndex, pages.length - 1)] ?? pages[0];
+  const selectedBox = textBoxes.find((item) => item.id === selected);
+  const selectedShape = shapes.find((item) => item.id === selected);
+  const selectedSticker = stickers.find((item) => item.id === selected);
 
   useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const dark = uiTheme === "dark" || (uiTheme === "system" && media.matches);
-      document.documentElement.dataset.theme = dark ? "dark" : "light";
-    };
-    apply();
-    media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
+    document.documentElement.dataset.theme = uiTheme;
   }, [uiTheme]);
 
   useEffect(() => {
@@ -183,81 +184,107 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    setPageIndex(0);
+    setPageIndex(mode === "book" ? 2 : 0);
     setSelected(null);
-  }, [mode, category, dated, includeDaily, deviceId, orientation]);
-
-  useEffect(() => {
-    const available = PAPERS.filter((item) => item.categories.includes(category));
-    if (!available.some((item) => item.id === paperId) && available[0]) {
-      setPaperId(available[0].id);
-      setParams({ ...available[0].defaults });
-    }
-  }, [category, paperId]);
+    setEditingBox(null);
+  }, [mode]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !current) return;
+    const stage = stageRef.current;
+    if (!canvas || !stage || !current) return;
     let cancelled = false;
-    const scale = Math.min(1, 1400 / current.width);
+    const fit = Math.min((stage.clientWidth - 32) / current.width, (stage.clientHeight - 32) / current.height);
+    const cssW = Math.max(120, current.width * fit);
+    const cssH = Math.max(120, current.height * fit);
+    const scale = Math.min(1.5, 1600 / current.width);
     canvas.width = Math.round(current.width * scale);
     canvas.height = Math.round(current.height * scale);
+    canvas.style.width = `${cssW}px`;
+    canvas.style.height = `${cssH}px`;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     document.fonts.ready.then(async () => {
       if (cancelled) return;
       await paintPage(ctx, current, {
-        sans: '"Noto Sans SC", sans-serif',
-        serif: '"Noto Serif SC", serif',
-        wenkai: '"LXGW WenKai", serif',
-        kuaile: '"ZCOOL KuaiLe", sans-serif',
+        ...FONT_MAP,
         ...Object.fromEntries(fontChoices.filter((font) => font.id.startsWith("user-")).map((font) => [font.id, `"${font.id}"`])),
       }, loadImage);
-      const stickerOnPage = current.ops.some((op) => op.t === "image" && stickers.some((item) => item.id === selected && item.src === op.src && Math.abs(item.x - op.x) < 1 && Math.abs(item.y - op.y) < 1));
-      if (selected && stickerOnPage) {
-        const sticker = stickers.find((item) => item.id === selected);
-        if (sticker) {
-          ctx.save();
-          ctx.strokeStyle = theme.accent;
-          ctx.lineWidth = 3;
-          ctx.strokeRect(sticker.x, sticker.y, sticker.w, sticker.h);
-          ctx.restore();
-        }
+      const box = textBoxes.find((item) => item.id === selected);
+      if (box && mode === "sheet" && !picking) {
+        ctx.save();
+        ctx.strokeStyle = theme.accent;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(box.x, box.y, box.w, box.h);
+        ctx.fillStyle = theme.accent;
+        ctx.fillRect(box.x + box.w - 10, box.y + box.h - 10, 16, 16);
+        ctx.beginPath();
+        ctx.arc(box.x + box.w / 2, box.y - 18, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [current, selected, stickers, theme.accent, fontChoices]);
+  }, [current, selected, textBoxes, theme.accent, fontChoices, mode, picking]);
 
-  function choosePaper(id: string) {
-    setPaperId(id);
-    setParams({ ...getPaper(id).defaults });
+  function chooseLayout(id: string) {
+    const next = getLayout(id);
+    setLayoutId(id);
+    setParams({ ...LAYOUT_DEFAULTS, splitRatio: next.split === "half" ? 0.5 : 0.32 });
+    setPicking(false);
+    setTextBoxes((list) => list.length ? list : [presetTitle(next.name, spec.widthPx, spec.heightPx)]);
+    setSelected(null);
   }
 
-  function addShape(kind: ShapeKind, source?: ShapePlacement) {
+  function addTextBox(x: number, y: number) {
+    const next: TextBox = {
+      id: `text-${Date.now()}`,
+      text: "双击编辑文字",
+      x,
+      y,
+      w: spec.widthPx * 0.36,
+      h: spec.heightPx * 0.08,
+      rotation: 0,
+      z: textBoxes.length + shapes.length + stickers.length,
+      font: "wenkai",
+      size: spec.widthPx * 0.028,
+      color: theme.ink,
+      weight: 500,
+      align: "left",
+      lineHeight: 1.3,
+      opacity: 1,
+    };
+    setTextBoxes((list) => [...list, next]);
+    setSelected(next.id);
+    setTool("select");
+    setNav("text");
+  }
+
+  function updateBox(patch: Partial<TextBox>) {
+    if (!selected) return;
+    setTextBoxes((list) => list.map((item) => (item.id === selected ? { ...item, ...patch } : item)));
+  }
+
+  function addShape(kind: ShapeKind) {
     const next: ShapePlacement = {
       id: `shape-${Date.now()}`,
       kind,
-      x: (source?.x ?? spec.widthPx * 0.3) + (source ? 24 : 0),
-      y: (source?.y ?? spec.heightPx * 0.36) + (source ? 24 : 0),
-      w: source?.w ?? spec.widthPx * 0.18,
-      h: source?.h ?? spec.widthPx * 0.12,
-      rotation: source?.rotation ?? 0,
-      z: stickers.length + shapes.length,
-      fill: source?.fill ?? "#F3D2C4",
-      stroke: source?.stroke ?? "#8C4A3A",
-      strokeWidth: source?.strokeWidth ?? 3,
-      opacity: source?.opacity ?? 0.9,
+      x: spec.widthPx * 0.3,
+      y: spec.heightPx * 0.36,
+      w: spec.widthPx * 0.18,
+      h: spec.widthPx * 0.12,
+      rotation: 0,
+      z: stickers.length + shapes.length + textBoxes.length,
+      fill: "#F3D2C4",
+      stroke: "#8C4A3A",
+      strokeWidth: 3,
+      opacity: 0.9,
     };
     setShapes((list) => [...list, next]);
     setSelected(next.id);
-  }
-
-  function updateShape(patch: Partial<ShapePlacement>) {
-    if (!selected) return;
-    setShapes((list) => list.map((item) => (item.id === selected ? { ...item, ...patch } : item)));
   }
 
   function addSticker(item: StickerItem) {
@@ -276,12 +303,7 @@ export default function App() {
     setSelected(next.id);
   }
 
-  function updateSelected(patch: Partial<StickerPlacement>) {
-    if (!selected) return;
-    setStickers((list) => list.map((item) => (item.id === selected ? { ...item, ...patch } : item)));
-  }
-
-  function pointerPos(event: React.PointerEvent<HTMLCanvasElement>) {
+  function pointerPos(event: React.PointerEvent<HTMLCanvasElement> | React.MouseEvent<HTMLCanvasElement>) {
     const canvas = canvasRef.current!;
     const rect = canvas.getBoundingClientRect();
     return {
@@ -292,63 +314,92 @@ export default function App() {
 
   function onPointerDown(event: React.PointerEvent<HTMLCanvasElement>) {
     const point = pointerPos(event);
-    const titleHit = current?.ops.find((op) => op.t === "text" && op.slot && point.x >= op.x - 8 && point.x <= op.x + Math.max(80, op.text.length * op.size) && point.y >= op.y - 4 && point.y <= op.y + op.size + 8);
-    if (titleHit && titleHit.t === "text" && titleHit.slot) {
-      setEditing(titleHit.slot);
-      setSelected(null);
+    if (mode === "sheet" && picking) {
+      const hit = indexCells(spec.widthPx, spec.heightPx, (mm) => (mm / 25.4) * spec.dpi).find((cell) => point.x >= cell.x && point.x <= cell.x + cell.w && point.y >= cell.y && point.y <= cell.y + cell.h);
+      if (hit) chooseLayout(hit.id);
       return;
     }
-    if (mode === "sheet" && paperId === "cornell") {
+    if (mode === "book") {
+      const link = current?.links.find((area) => point.x >= area.x && point.x <= area.x + area.w && point.y >= area.y && point.y <= area.y + area.h);
+      if (link) setPageIndex(link.targetPage);
+      return;
+    }
+    if (tool === "text") {
+      addTextBox(point.x, point.y);
+      return;
+    }
+    if (layout.split !== "full") {
       const margin = (Number(params.marginMm ?? 12) / 25.4) * spec.dpi;
       const boxX = margin;
       const boxW = spec.widthPx - margin * 2;
-      const boxY = margin + (10 / 25.4) * spec.dpi;
-      const boxH = spec.heightPx - margin * 2 - (10 / 25.4) * spec.dpi;
-      const cueX = boxX + boxW * style.cueRatio;
-      const summaryY = boxY + boxH - boxH * style.summaryRatio;
-      if (Math.abs(point.x - cueX) < 18 && point.y > boxY && point.y < summaryY) {
-        cornellDrag.current = "cue";
+      const boxY = margin;
+      const boxH = spec.heightPx - margin * 2;
+      const ratio = Number(params.splitRatio ?? 0.32);
+      const splitX = layout.split === "right" || layout.split === "mirror" ? boxX + boxW * (1 - ratio) : boxX + boxW * ratio;
+      if (Math.abs(point.x - splitX) < 18) {
+        drag.current = { id: "split", kind: "split", dx: 0, dy: 0 };
         event.currentTarget.setPointerCapture(event.pointerId);
         return;
       }
-      if (Math.abs(point.y - summaryY) < 18 && point.x > boxX && point.x < boxX + boxW) {
-        cornellDrag.current = "summary";
-        event.currentTarget.setPointerCapture(event.pointerId);
-        return;
+      if (layout.split === "cornell" || layout.split === "mirror") {
+        const summaryY = boxY + boxH * (1 - Number(params.summaryRatio ?? 0.18));
+        if (Math.abs(point.y - summaryY) < 18) {
+          drag.current = { id: "summary", kind: "summary", dx: 0, dy: 0 };
+          event.currentTarget.setPointerCapture(event.pointerId);
+          return;
+        }
       }
     }
-    const hit = [...stickers, ...shapes].reverse().find((item) =>
-      point.x >= item.x && point.x <= item.x + item.w && point.y >= item.y && point.y <= item.y + item.h,
-    );
+    const box = [...textBoxes].reverse().find((item) => point.x >= item.x && point.x <= item.x + item.w && point.y >= item.y && point.y <= item.y + item.h);
+    if (box) {
+      setSelected(box.id);
+      if (Math.hypot(point.x - (box.x + box.w / 2), point.y - (box.y - 18)) < 16) {
+        drag.current = { id: box.id, kind: "rotate", dx: 0, dy: 0 };
+      } else if (point.x > box.x + box.w - 18 && point.y > box.y + box.h - 18) {
+        drag.current = { id: box.id, kind: "scale", dx: 0, dy: 0 };
+      } else {
+        drag.current = { id: box.id, kind: "move", dx: point.x - box.x, dy: point.y - box.y };
+      }
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    const hit = [...stickers, ...shapes].reverse().find((item) => point.x >= item.x && point.x <= item.x + item.w && point.y >= item.y && point.y <= item.y + item.h);
     if (!hit) {
       setSelected(null);
+      setEditingBox(null);
       return;
     }
     setSelected(hit.id);
-    drag.current = { id: hit.id, dx: point.x - hit.x, dy: point.y - hit.y };
+    drag.current = { id: hit.id, kind: "move", dx: point.x - hit.x, dy: point.y - hit.y };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
   function onPointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
-    if (cornellDrag.current) {
-      const point = pointerPos(event);
-      const margin = (Number(params.marginMm ?? 12) / 25.4) * spec.dpi;
-      const boxX = margin;
-      const boxW = spec.widthPx - margin * 2;
-      const boxY = margin + (10 / 25.4) * spec.dpi;
-      const boxH = spec.heightPx - margin * 2 - (10 / 25.4) * spec.dpi;
-      if (cornellDrag.current === "cue") {
-        const ratio = Math.min(0.42, Math.max(0.18, (point.x - boxX) / boxW));
-        setStyle((prev) => ({ ...prev, cueRatio: ratio }));
-      } else {
-        const ratio = Math.min(0.28, Math.max(0.1, (boxY + boxH - point.y) / boxH));
-        setStyle((prev) => ({ ...prev, summaryRatio: ratio }));
-      }
-      return;
-    }
     if (!drag.current) return;
     const point = pointerPos(event);
-    const { id, dx, dy } = drag.current;
+    if (drag.current.kind === "split") {
+      const margin = (Number(params.marginMm ?? 12) / 25.4) * spec.dpi;
+      const boxW = spec.widthPx - margin * 2;
+      const raw = layout.split === "right" || layout.split === "mirror" ? (spec.widthPx - margin - point.x) / boxW : (point.x - margin) / boxW;
+      setParams({ ...params, splitRatio: Math.min(0.62, Math.max(0.18, raw)) });
+      return;
+    }
+    if (drag.current.kind === "summary") {
+      const margin = (Number(params.marginMm ?? 12) / 25.4) * spec.dpi;
+      const boxH = spec.heightPx - margin * 2;
+      setParams({ ...params, summaryRatio: Math.min(0.32, Math.max(0.1, (spec.heightPx - margin - point.y) / boxH)) });
+      return;
+    }
+    const { id, kind, dx, dy } = drag.current;
+    if (textBoxes.some((item) => item.id === id)) {
+      setTextBoxes((list) => list.map((item) => {
+        if (item.id !== id) return item;
+        if (kind === "scale") return { ...item, w: Math.max(40, point.x - item.x), h: Math.max(24, point.y - item.y) };
+        if (kind === "rotate") return { ...item, rotation: Math.round((Math.atan2(point.y - (item.y + item.h / 2), point.x - (item.x + item.w / 2)) * 180) / Math.PI) };
+        return { ...item, x: point.x - dx, y: point.y - dy };
+      }));
+      return;
+    }
     setStickers((list) => list.map((item) => (item.id === id ? { ...item, x: point.x - dx, y: point.y - dy } : item)));
     setShapes((list) => list.map((item) => (item.id === id ? { ...item, x: point.x - dx, y: point.y - dy } : item)));
   }
@@ -357,15 +408,15 @@ export default function App() {
     if (!current) return;
     setBusy(true);
     setStatus(kind === "pdf" ? "正在生成 PDF…" : "正在生成 PNG…");
+    const started = performance.now();
     try {
-      const templateName = mode === "book" ? title || "整本" : getPaper(paperId).name;
+      const templateName = mode === "book" ? title || "整本" : layout.name;
       if (kind === "png") {
-        const blob = await pageToPngBlob(current, loadImage);
-        downloadBlob(blob, exportFilename(spec.deviceName, templateName, "png"));
+        downloadBlob(await pageToPngBlob(current, loadImage), exportFilename(spec.deviceName, templateName, "png"));
       } else {
         const fonts = await loadFonts(customFonts);
         const bytes = await exportPdf({
-          pages: mode === "book" ? pages : [current],
+          pages: mode === "book" ? pages : picking ? [buildSheetPage()] : [current],
           dpi: spec.dpi,
           fonts,
           title: `好纸 ${templateName}`,
@@ -374,6 +425,10 @@ export default function App() {
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);
         downloadBlob(new Blob([copy], { type: "application/pdf" }), exportFilename(spec.deviceName, templateName, "pdf"));
+        const seconds = ((performance.now() - started) / 1000).toFixed(1);
+        setStatus(`已导出 PDF，${(copy.byteLength / 1024 / 1024).toFixed(2)} MB，用时 ${seconds} 秒。`);
+        setBusy(false);
+        return;
       }
       setStatus("已导出。导入步骤见教程页。");
     } catch (error) {
@@ -383,20 +438,28 @@ export default function App() {
     }
   }
 
+  function buildSheetPage() {
+    const page = createPage(spec, theme);
+    const stockInfo = getStock(stock);
+    page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: stockInfo.color });
+    page.ops.push({ t: "texture", kind: stock, intensity: texture, seed: 17 });
+    drawLayout(page, layoutId, params);
+    textBoxes.forEach((item) => drawTextBox(page, item));
+    return finishPage("sheet", layout.name, page, theme.paper);
+  }
+
   function saveCurrent() {
     const entry: SavedConfig = {
       id: `${Date.now()}`,
-      name: `${spec.deviceName} · ${mode === "book" ? title : getPaper(paperId).name}`,
+      name: `${spec.deviceName} · ${mode === "book" ? title : layout.name}`,
       savedAt: new Date().toISOString(),
       deviceId,
       orientation,
       themeId: theme.id,
-      category,
       mode,
-      paperId,
+      layoutId,
       params,
       title,
-      owner,
     };
     const next = [entry, ...saved].slice(0, 24);
     setSaved(next);
@@ -404,480 +467,372 @@ export default function App() {
     setStatus("已收藏到这台设备。");
   }
 
-  function restore(entry: SavedConfig) {
-    setDeviceId(entry.deviceId);
-    setOrientation(entry.orientation);
-    setThemeId(entry.themeId);
-    setCustomTheme(null);
-    setCategory(entry.category);
-    setMode(entry.mode);
-    setPaperId(entry.paperId);
-    setParams(entry.params);
-    setTitle(entry.title);
-    setOwner(entry.owner);
-    setView("studio");
-  }
-
-  const categories = ["全部", ...new Set(library.map((item) => item.category))];
-  const visibleStickers = library.filter((item) => stickerFilter === "全部" || item.category === stickerFilter);
-  const selectedSticker = stickers.find((item) => item.id === selected);
-  const selectedShape = shapes.find((item) => item.id === selected);
-  const paper = getPaper(paperId);
+  const selectedLayerZ = selectedBox?.z ?? selectedShape?.z ?? selectedSticker?.z ?? 0;
 
   return (
-    <div className="app-shell min-h-svh">
-      <header className="sticky top-0 z-20 border-b border-[#e3d7c8] bg-[#fbf7f1]/90 backdrop-blur">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-3">
-          <div>
-            <p className="font-serif text-2xl tracking-[0.28em]">好纸</p>
-            <p className="text-xs tracking-[0.18em] text-[#7a6d62]">GOODPAPER</p>
-          </div>
-          <nav className="flex gap-2">
-            <Button variant={view === "studio" ? "default" : "ghost"} onClick={() => setView("studio")}>制作</Button>
-            <Button variant={view === "guide" ? "default" : "ghost"} onClick={() => setView("guide")}>教程</Button>
-            <Button variant={view === "saved" ? "default" : "ghost"} onClick={() => setView("saved")}>收藏</Button>
-            <Button variant="outline" onClick={() => setUiTheme((value) => value === "dark" ? "light" : value === "light" ? "system" : "dark")}>{uiTheme === "system" ? "跟随系统" : uiTheme === "dark" ? "深色" : "浅色"}</Button>
-          </nav>
+    <div className="app-shell">
+      <header className="topbar">
+        <div>
+          <p className="brand">好纸</p>
+          <p className="brand-sub">GOODPAPER</p>
+        </div>
+        <div className="top-actions">
+          <Button size="sm" variant={mode === "sheet" ? "default" : "outline"} onClick={() => setMode("sheet")}>单页</Button>
+          <Button size="sm" variant={mode === "book" ? "default" : "outline"} onClick={() => setMode("book")}>整本</Button>
+          <Button size="sm" variant="outline" onClick={() => setUiTheme((value) => value === "dark" ? "light" : "dark")}>{uiTheme === "dark" ? "浅色" : "深色"}</Button>
+          <Button size="sm" variant="ghost" onClick={() => setView(view === "guide" ? "studio" : "guide")}>教程</Button>
+          <Button size="sm" variant="ghost" onClick={() => setView(view === "saved" ? "studio" : "saved")}>收藏</Button>
+        </div>
+        <div className="top-export">
+          <Button size="sm" disabled={busy} onClick={() => exportCurrent("pdf")}>导出 PDF</Button>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => exportCurrent("png")}>导出 PNG</Button>
         </div>
       </header>
 
-      {view === "guide" && <Guide />}
+      {view === "guide" && <div className="side-scroll"><Guide /></div>}
       {view === "saved" && (
-        <main className="mx-auto max-w-3xl px-4 py-8">
+        <main className="side-scroll mx-auto max-w-3xl px-4 py-8">
           <h1 className="font-serif text-3xl">收藏与历史</h1>
-          <p className="mt-2 text-sm text-[#7a6d62]">配置只存在这台浏览器里，换设备不会同步。</p>
-          <div className="mt-6 space-y-3">
-            {saved.length === 0 && <p className="rounded-2xl border border-dashed border-[#e3d7c8] p-6 text-sm">还没有收藏。做好一页后，点「收藏这套」。</p>}
-            {saved.map((entry) => (
-              <button key={entry.id} className="flex w-full items-center justify-between rounded-2xl border border-[#e3d7c8] bg-[#fbf7f1] px-4 py-3 text-left" onClick={() => restore(entry)}>
-                <span>{entry.name}</span>
-                <span className="text-xs text-[#7a6d62]">{new Date(entry.savedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}</span>
-              </button>
-            ))}
-          </div>
+          {saved.length === 0 && <p className="mt-4 text-sm">还没有收藏。</p>}
+          {saved.map((entry) => (
+            <button key={entry.id} className="mt-3 flex w-full justify-between rounded-2xl border px-4 py-3 text-left" onClick={() => {
+              setDeviceId(entry.deviceId);
+              setOrientation(entry.orientation);
+              setThemeId(entry.themeId);
+              setMode(entry.mode);
+              setLayoutId(entry.layoutId);
+              setParams(entry.params);
+              setTitle(entry.title);
+              setPicking(false);
+              setView("studio");
+            }}>
+              <span>{entry.name}</span>
+              <span className="text-xs">{new Date(entry.savedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}</span>
+            </button>
+          ))}
         </main>
       )}
 
       {view === "studio" && (
-        <main className="mx-auto grid max-w-[1440px] gap-4 px-4 py-4 lg:grid-cols-[320px_minmax(0,1fr)_280px]">
-          <section className="order-2 space-y-4 rounded-3xl border border-[#e3d7c8] bg-[#fbf7f1] p-4 lg:order-1">
-            <div className="flex gap-2">
-              <Button className="flex-1" variant={mode === "sheet" ? "default" : "outline"} onClick={() => setMode("sheet")}>单页纸面</Button>
-              <Button className="flex-1" variant={mode === "book" ? "default" : "outline"} onClick={() => setMode("book")}>整本模板</Button>
-            </div>
+        <div className="editor">
+          <nav className="rail">
+            {([["paper", "纸面"], ["book", "整本"], ["assets", "素材"], ["shapes", "形状"], ["text", "文本"]] as const).map(([id, label]) => (
+              <button key={id} className={nav === id ? "active" : ""} onClick={() => { setNav(id); if (id === "text") setTool("text"); else setTool("select"); }}>{label}</button>
+            ))}
+          </nav>
 
-            <Field label="类别">
-              <div className="grid grid-cols-2 gap-2">
-                {CATEGORIES.map((item) => (
-                  <button key={item.id} onClick={() => setCategory(item.id)} className={`rounded-xl border px-3 py-2 text-left text-sm ${category === item.id ? "border-[#3a322c] bg-[#3a322c] text-[#fbf7f1]" : "border-[#e3d7c8]"}`}>
-                    <span className="block whitespace-nowrap">{item.name}</span>
-                    <span className={`mt-1 block text-xs leading-4 ${category === item.id ? "text-[#efe6d8]" : "text-[#7a6d62]"}`}>{item.blurb}</span>
-                  </button>
-                ))}
-              </div>
-            </Field>
-
-            <Field label="设备">
-              <select className="h-9 w-full rounded-lg border border-[#e3d7c8] bg-white px-2 text-sm" value={deviceId} onChange={(event) => setDeviceId(event.target.value)}>
-                {DEVICES.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.widthPx}×{item.heightPx}</option>)}
-                <option value="custom">自定义尺寸</option>
-              </select>
-              <div className="mt-2 flex gap-2">
-                <Button size="sm" variant={orientation === "portrait" ? "default" : "outline"} onClick={() => setOrientation("portrait")}>竖屏</Button>
-                <Button size="sm" variant={orientation === "landscape" ? "default" : "outline"} onClick={() => setOrientation("landscape")}>横屏</Button>
-              </div>
-              {deviceId === "custom" && (
-                <div className="mt-2 grid grid-cols-3 gap-2">
-                  <Input type="number" value={custom.widthPx} onChange={(event) => setCustom({ ...custom, widthPx: Number(event.target.value) })} />
-                  <Input type="number" value={custom.heightPx} onChange={(event) => setCustom({ ...custom, heightPx: Number(event.target.value) })} />
-                  <Input type="number" value={custom.dpi} onChange={(event) => setCustom({ ...custom, dpi: Number(event.target.value) })} />
+          <aside className="panel">
+            {nav === "paper" && (
+              <>
+                <p className="panel-title">纸型索引</p>
+                <Button size="sm" variant="outline" className="mb-3" onClick={() => { setMode("sheet"); setPicking(true); }}>打开 24 款索引墙</Button>
+                <div className="thumb-grid">
+                  {LAYOUTS.map((item) => (
+                    <button key={item.id} className={layoutId === item.id && !picking ? "thumb active" : "thumb"} onClick={() => { setMode("sheet"); chooseLayout(item.id); }}>
+                      <LayoutThumb layoutId={item.id} params={params} theme={theme} stock={stock} />
+                      <span>{item.name}</span>
+                    </button>
+                  ))}
                 </div>
-              )}
-              <p className="mt-2 text-xs text-[#7a6d62]">{spec.widthPx} × {spec.heightPx} px · {spec.dpi} dpi{spec.kaleido ? " · 彩屏按色块规则" : ""}</p>
-            </Field>
-
-            <Field label="主题">
-              <div className="grid grid-cols-1 gap-2">
-                {THEMES.map((item) => (
-                  <button key={item.id} onClick={() => { setThemeId(item.id); setCustomTheme(null); }} className={`flex items-center gap-3 rounded-xl border px-3 py-2 text-left ${theme.id === item.id ? "border-[#3a322c]" : "border-[#e3d7c8]"}`}>
-                    <span className="flex gap-1">
-                      {[item.paper, item.line, item.accent].map((color) => <i key={color} className="h-5 w-5 rounded-full border border-black/5" style={{ background: color }} />)}
-                    </span>
-                    <span className="whitespace-nowrap text-sm">{item.name}</span>
-                  </button>
-                ))}
-              </div>
-              <div className="mt-2 flex gap-2">
-                <Button size="sm" variant="outline" onClick={() => downloadBlob(new Blob([JSON.stringify(theme, null, 2)], { type: "application/json" }), `好纸-主题-${theme.name}.json`)}>导出主题</Button>
-                <label className="inline-flex h-7 cursor-pointer items-center rounded-lg border border-[#e3d7c8] px-2 text-xs">
-                  导入主题
-                  <input type="file" accept="application/json" className="hidden" onChange={async (event) => {
-                    const file = event.target.files?.[0];
-                    if (!file) return;
-                    try {
+                <Field label="设备">
+                  <select className="field" value={deviceId} onChange={(event) => setDeviceId(event.target.value)}>
+                    {DEVICES.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </Field>
+                <Field label="主题">
+                  <div className="grid grid-cols-1 gap-2">
+                    {THEMES.map((item) => (
+                      <button key={item.id} onClick={() => { setThemeId(item.id); setCustomTheme(null); }} className={`rounded-xl border px-3 py-2 text-left text-sm ${theme.id === item.id ? "border-[#3a322c]" : "border-[#e3d7c8]"}`}>{item.name}</button>
+                    ))}
+                  </div>
+                  <label className="mt-2 inline-flex h-8 cursor-pointer items-center rounded-lg border px-2 text-xs">
+                    导入主题
+                    <input type="file" accept="application/json" className="hidden" onChange={async (event) => {
+                      const file = event.target.files?.[0];
+                      if (!file) return;
                       const { importTheme } = await import("@goodpaper/core");
                       setCustomTheme(importTheme(await file.text()));
-                    } catch (error) {
-                      setStatus(error instanceof Error ? error.message : "主题无法读取");
-                    }
-                  }} />
-                </label>
-              </div>
-            </Field>
-
-            {mode === "sheet" ? (
-              <Field label="纸面">
+                    }} />
+                  </label>
+                </Field>
+              </>
+            )}
+            {nav === "book" && (
+              <>
+                <Field label="整本">
+                  <Label>封面标题</Label>
+                  <Input value={title} onChange={(event) => setTitle(event.target.value)} />
+                  <Label className="mt-2">名字</Label>
+                  <Input value={owner} onChange={(event) => setOwner(event.target.value)} />
+                  <Label className="mt-2">系列名</Label>
+                  <Input value={seriesName} onChange={(event) => setSeriesName(event.target.value)} />
+                  <Label className="mt-2">章节名</Label>
+                  <Input value={chapterName} onChange={(event) => setChapterName(event.target.value)} />
+                  <div className="mt-3 flex gap-2">
+                    <Button size="sm" variant={headerAlign === "left" ? "default" : "outline"} onClick={() => setHeaderAlign("left")}>系列名靠左</Button>
+                    <Button size="sm" variant={headerAlign === "center" ? "default" : "outline"} onClick={() => setHeaderAlign("center")}>系列名居中</Button>
+                  </div>
+                  <div className="mt-3 flex items-center justify-between text-sm"><span>印上日期</span><Switch checked={dated} onCheckedChange={setDated} /></div>
+                  {dated && <Input className="mt-2" type="number" value={year} onChange={(event) => setYear(Number(event.target.value))} />}
+                </Field>
+                <Field label="书封">
+                  <div className="grid grid-cols-2 gap-1">
+                    <button className={`rounded-lg border px-2 py-2 text-xs ${coverLayout === "illustration" ? "border-[#3a322c] bg-[#efe6d8]" : ""}`} onClick={() => { setCoverLayout("illustration"); setMode("book"); setPageIndex(0); }}>插画居中 + 腰封</button>
+                    <button className={`rounded-lg border px-2 py-2 text-xs ${coverLayout === "painting" ? "border-[#3a322c] bg-[#efe6d8]" : ""}`} onClick={() => { setCoverLayout("painting"); setMode("book"); setPageIndex(0); }}>名画满版 + 书脊</button>
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    {[["/covers/bridge.jpg", "日本桥"], ["/covers/lilies.jpg", "睡莲"], ["/covers/starry-night.jpg", "星月夜"], ["/covers/great-wave.jpg", "冲浪里"]].map(([src, name]) => (
+                      <button key={src} className="rounded-lg border p-1" onClick={() => setCoverImage(src)}><img src={src} alt={name} className="h-12 w-full object-cover" /><span className="text-[10px]">{name}</span></button>
+                    ))}
+                  </div>
+                  <button className="mt-2 w-full rounded-lg border p-1" onClick={() => setCoverImageBottom("/covers/lilies.jpg")}><img src={coverImageBottom} alt="封面底图" className="h-10 w-full object-cover" /></button>
+                  <Input className="mt-2" value={subtitle} onChange={(event) => setSubtitle(event.target.value)} />
+                  <Input className="mt-2" value={bandText} onChange={(event) => setBandText(event.target.value)} />
+                  <label className="mt-2 block text-xs">书脊色 <input type="color" value={spineColor} onChange={(event) => setSpineColor(event.target.value)} /></label>
+                </Field>
+                <Field label="页标 Logo">
+                  <Slider min={0.06} max={0.18} step={0.01} value={[logoSize]} onValueChange={(value) => setLogoSize(Array.isArray(value) ? value[0] : value)} />
+                </Field>
+              </>
+            )}
+            {nav === "assets" && (
+              <Field label="素材">
                 <div className="grid grid-cols-2 gap-2">
-                  {PAPERS.filter((item) => item.categories.includes(category)).map((item) => (
-                    <button key={item.id} onClick={() => choosePaper(item.id)} className={`rounded-xl border px-3 py-2 text-left text-sm whitespace-nowrap ${paperId === item.id ? "border-[#3a322c] bg-[#efe6d8]" : "border-[#e3d7c8]"}`}>
-                      {item.name}
+                  {library.map((item) => (
+                    <button key={item.id} className="rounded-xl border bg-white p-2" onClick={() => { addSticker(item); setLogoSrc(item.src); }}>
+                      <img src={item.src} alt={item.name} className="h-12 w-full object-contain" />
+                      <span className="mt-1 block text-xs">{item.name}</span>
                     </button>
-                  ))}
-                </div>
-                <p className="mt-2 text-xs text-[#7a6d62]">{paper.summary}</p>
-                <p className="mt-3 text-xs text-[#7a6d62]">布局变体</p>
-                <div className="mt-1 grid grid-cols-2 gap-1">
-                  {PAPER_VARIANTS.filter((item) => item.paperId === paperId).map((item) => (
-                    <button key={item.id} className={`rounded-lg border px-2 py-2 text-left text-xs ${String(params.variant || "full") === item.id ? "border-[#3a322c] bg-[#efe6d8]" : "border-[#e3d7c8]"}`} onClick={() => setParams({ ...params, variant: item.id })}>
-                      <span className="mb-1 block h-8 rounded bg-[#f7f1e8]" />
-                      {item.name}
-                    </button>
-                  ))}
-                </div>
-                <p className="mt-3 text-xs text-[#7a6d62]">场景预设</p>
-                <div className="mt-1 flex flex-wrap gap-1">
-                  {SCENE_PRESETS.map((item) => (
-                    <button key={item.id} className="rounded-full bg-[#efe6d8] px-2 py-1 text-xs" onClick={() => {
-                      setCategory(item.category);
-                      setPaperId(item.paperId);
-                      setParams({ ...getPaper(item.paperId).defaults, variant: item.variant });
-                    }}>{item.name}</button>
                   ))}
                 </div>
               </Field>
-            ) : (
-              <Field label="整本">
-                <Label htmlFor="title">封面标题</Label>
-                <Input id="title" value={title} onChange={(event) => setTitle(event.target.value)} />
-                <Label htmlFor="owner" className="mt-2">名字</Label>
-                <Input id="owner" value={owner} placeholder="写在封面上" onChange={(event) => setOwner(event.target.value)} />
-                <div className="mt-3 flex items-center justify-between text-sm">
-                  <span>印上日期</span>
-                  <Switch checked={dated} onCheckedChange={setDated} />
-                </div>
-                {dated && <Input className="mt-2" type="number" value={year} onChange={(event) => setYear(Number(event.target.value))} />}
-                <div className="mt-3 flex items-center justify-between text-sm">
-                  <span>包含日页</span>
-                  <Switch checked={includeDaily} onCheckedChange={setIncludeDaily} />
-                </div>
-                <p className="mt-2 text-xs leading-5 text-[#7a6d62]">日页会让整本变厚。先出月历和周计划也可以，需要时再打开。</p>
-                <p className="mt-3 text-xs text-[#7a6d62]">书封版式</p>
-                <div className="mt-1 grid grid-cols-2 gap-1">
-                  {([["illustration", "插画居中"], ["painting", "名画满版"], ["band", "腰封式"], ["minimal", "极简标题"]] as const).map(([id, name]) => (
-                    <button key={id} className={`rounded-lg border px-2 py-1 text-xs ${coverLayout === id ? "border-[#3a322c] bg-[#efe6d8]" : "border-[#e3d7c8]"}`} onClick={() => setCoverLayout(id)}>{name}</button>
+            )}
+            {nav === "shapes" && (
+              <Field label="形状">
+                <div className="grid grid-cols-3 gap-1">
+                  {SHAPE_LIBRARY.map((item) => (
+                    <button key={item.kind} className="rounded-lg border px-2 py-2 text-xs" onClick={() => addShape(item.kind)}>{item.name}</button>
                   ))}
                 </div>
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  <button className="rounded-lg border border-[#e3d7c8] p-1" onClick={() => setCoverImage("/covers/starry-night.jpg")}><img src="/covers/starry-night.jpg" alt="星月夜" className="h-12 w-full object-cover" /></button>
-                  <button className="rounded-lg border border-[#e3d7c8] p-1" onClick={() => setCoverImage("/covers/great-wave.jpg")}><img src="/covers/great-wave.jpg" alt="神奈川冲浪里" className="h-12 w-full object-cover" /></button>
-                </div>
-                <label className="mt-2 flex h-8 cursor-pointer items-center justify-center rounded-lg border border-dashed border-[#e3d7c8] text-xs">
-                  上传封面图
-                  <input type="file" accept="image/*" className="hidden" onChange={(event) => {
+              </Field>
+            )}
+            {nav === "text" && (
+              <Field label="文本框">
+                <p className="text-xs leading-5 text-[#7a6d62]">点「文本框」后，再点纸面任意位置添加。双击文本框即可改字。</p>
+                <Button className="mt-2" size="sm" variant={tool === "text" ? "default" : "outline"} onClick={() => { setMode("sheet"); setPicking(false); setTool("text"); }}>文本框</Button>
+                <label className="mt-3 flex h-8 cursor-pointer items-center justify-center rounded-lg border border-dashed text-xs">
+                  上传字体
+                  <input type="file" accept=".ttf,.otf" className="hidden" onChange={async (event) => {
                     const file = event.target.files?.[0];
-                    if (file) setCoverImage(URL.createObjectURL(file));
+                    if (!file) return;
+                    const bytes = await file.arrayBuffer();
+                    const id = `user-${Date.now()}`;
+                    await registerFont(id, id, bytes);
+                    setCustomFonts((prev) => ({ ...prev, [id]: bytes }));
+                    setFontChoices((prev) => [...prev, { id, name: file.name }]);
                   }} />
                 </label>
-                <Input className="mt-2" value={subtitle} onChange={(event) => setSubtitle(event.target.value)} placeholder="副标题" />
-                <Input className="mt-2" value={bandText} onChange={(event) => setBandText(event.target.value)} placeholder="腰封文字" />
-                <label className="mt-2 block text-xs">书脊色 <input type="color" value={spineColor} onChange={(event) => setSpineColor(event.target.value)} /></label>
-                <p className="mt-3 text-xs text-[#7a6d62]">目录条目</p>
-                <div className="mt-1 flex gap-1">
-                  {([10, 20, 30] as const).map((count) => (
-                    <button key={count} className={`rounded-full px-2 py-1 text-xs ${tocCount === count ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setTocCount(count)}>{count}</button>
-                  ))}
-                </div>
-                <p className="mt-3 text-xs text-[#7a6d62]">页标 Logo，点素材可设为 Logo</p>
-                <div className="mt-1 grid grid-cols-3 gap-1">
-                  {(["tl", "tc", "tr", "ml", "mc", "mr", "bl", "bc", "br"] as const).map((pos) => (
-                    <button key={pos} className={`rounded border px-1 py-1 text-[10px] ${logoPos === pos ? "border-[#3a322c] bg-[#efe6d8]" : "border-[#e3d7c8]"}`} onClick={() => setLogoPos(pos)}>{pos}</button>
-                  ))}
-                </div>
-                <Slider className="mt-2" min={0.04} max={0.18} step={0.01} value={[logoSize]} onValueChange={(value) => setLogoSize(Array.isArray(value) ? value[0] : value)} />
-                <Slider className="mt-2" min={0.2} max={1} step={0.05} value={[logoOpacity]} onValueChange={(value) => setLogoOpacity(Array.isArray(value) ? value[0] : value)} />
-                <div className="mt-2 flex gap-2">
-                  <Button size="sm" variant={logoScope === "inner" ? "default" : "outline"} onClick={() => setLogoScope("inner")}>只在内页</Button>
-                  <Button size="sm" variant={logoScope === "all" ? "default" : "outline"} onClick={() => setLogoScope("all")}>全本</Button>
-                </div>
-                <div className="mt-2 flex items-center justify-between text-sm"><span>页眉 Chapter / Date</span><Switch checked={showHeader} onCheckedChange={setShowHeader} /></div>
-                <p className="mt-2 text-xs leading-5 text-[#7a6d62]">封面名画为公版：《星月夜》与《神奈川冲浪里》。</p>
-              </Field>
-            )}
-          </section>
-
-          <section className="order-1 rounded-3xl border border-[#e3d7c8] bg-[#f7f1e8] p-3 lg:order-2">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="font-serif text-xl">{current?.title}</p>
-                <p className="text-xs text-[#7a6d62]">{mode === "book" ? `第 ${pageIndex + 1} / ${pages.length} 页` : "预览与导出使用同一套绘制"}</p>
-              </div>
-              {mode === "book" && (
-                <div className="flex gap-2">
-                  <Button size="sm" variant="outline" disabled={pageIndex <= 0} onClick={() => setPageIndex((value) => value - 1)}>上一页</Button>
-                  <Button size="sm" variant="outline" disabled={pageIndex >= pages.length - 1} onClick={() => setPageIndex((value) => value + 1)}>下一页</Button>
-                </div>
-              )}
-            </div>
-            {editing && (
-              <div className="mb-3 flex gap-2">
-                <Input value={style.titles[editing] ?? ""} placeholder="改标题，留空则用原来的字" onChange={(event) => setStyle({ ...style, titles: { ...style.titles, [editing]: event.target.value } })} />
-                <Button variant="outline" onClick={() => setStyle({ ...style, hidden: style.hidden.includes(editing) ? style.hidden.filter((slot) => slot !== editing) : [...style.hidden, editing] })}>{style.hidden.includes(editing) ? "显示" : "隐藏"}</Button>
-                <Button variant="ghost" onClick={() => setEditing(null)}>完成</Button>
-              </div>
-            )}
-            <div className="flex justify-center overflow-auto">
-              <canvas
-                ref={canvasRef}
-                className="paper-shadow max-h-[78vh] w-auto max-w-full bg-white object-contain"
-                onPointerDown={onPointerDown}
-                onDoubleClick={(event) => {
-                  const canvas = canvasRef.current;
-                  if (!canvas || !current) return;
-                  const rect = canvas.getBoundingClientRect();
-                  const point = {
-                    x: ((event.clientX - rect.left) / rect.width) * spec.widthPx,
-                    y: ((event.clientY - rect.top) / rect.height) * spec.heightPx,
-                  };
-                  const hit = current.ops.find((op) => op.t === "text" && op.slot && point.x >= op.x - 8 && point.x <= op.x + Math.max(80, op.text.length * op.size) && point.y >= op.y - 4 && point.y <= op.y + op.size + 8);
-                  if (hit && hit.t === "text" && hit.slot) {
-                    setStyle((prev) => ({ ...prev, hidden: prev.hidden.includes(hit.slot!) ? prev.hidden.filter((slot) => slot !== hit.slot) : [...prev.hidden, hit.slot!] }));
-                  }
-                }}
-                onPointerMove={onPointerMove}
-                onPointerUp={() => { drag.current = null; cornellDrag.current = null; }}
-              />
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button disabled={busy} onClick={() => exportCurrent("pdf")}>导出 PDF</Button>
-              <Button disabled={busy} variant="outline" onClick={() => exportCurrent("png")}>导出本页 PNG</Button>
-              <Button variant="secondary" onClick={saveCurrent}>收藏这套</Button>
-            </div>
-            {status && <p className="mt-2 text-sm text-[#7a6d62]">{status}</p>}
-          </section>
-
-          <aside className="order-3 space-y-4 rounded-3xl border border-[#e3d7c8] bg-[#fbf7f1] p-4">
-            <Field label="纸质">
-              <div className="grid grid-cols-2 gap-2">
-                {PAPER_STOCKS.map((item) => (
-                  <button key={item.id} onClick={() => setStock(item.id)} className={`rounded-xl border px-2 py-2 text-left text-xs ${stock === item.id ? "border-[#3a322c] bg-[#efe6d8]" : "border-[#e3d7c8]"}`}>
-                    <i className="mb-1 block h-4 rounded" style={{ background: item.color }} />
-                    {item.name}
-                  </button>
-                ))}
-              </div>
-              <div className="mt-3" onDoubleClick={() => setTexture(0.4)}>
-                <div className="mb-1 flex justify-between text-xs text-[#7a6d62]"><span>纹理强度</span><span>{texture.toFixed(2)}</span></div>
-                <Slider min={0} max={1} step={0.05} value={[texture]} onValueChange={(value) => setTexture(Array.isArray(value) ? value[0] : value)} />
-              </div>
-            </Field>
-
-            {mode === "sheet" && (
-              <Field label="参数">
-                <p className="mb-2 text-xs text-[#7a6d62]">使用场景</p>
-                <div className="mb-3 flex flex-wrap gap-1">
-                  {USE_SCENES.map((item) => (
-                    <button key={item.id} onClick={() => setScene(item.id)} className={`rounded-full px-2 py-1 text-xs ${scene === item.id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`}>{item.name}</button>
-                  ))}
-                </div>
-                <div className="mb-3 flex gap-2">
-                  <Button size="sm" onClick={() => {
-                    const device = DEVICES.find((item) => item.id === deviceId) ?? { family: "paper" as const, kaleido: false };
-                    const next = recommendParams(device, scene, paperId, stock);
-                    setParams({ ...params, ...next });
-                    if (typeof next.texture === "number") setTexture(next.texture);
-                  }}>推荐参数</Button>
-                  <Button size="sm" variant="outline" onClick={() => { setParams({ ...paper.defaults }); setTexture(0.4); }}>恢复默认</Button>
-                </div>
-                {paper.schema.map((field) => (
-                  <div key={field.key} className="mb-3" onDoubleClick={() => setParams({ ...params, [field.key]: paper.defaults[field.key] })}>
-                    <div className="mb-1 flex justify-between text-xs text-[#7a6d62]">
-                      <span>{field.label}</span>
-                      <span>{String(params[field.key] || (field.kind === "color" ? theme.line : ""))}{field.unit ?? ""}</span>
-                    </div>
-                    {field.kind === "number" && (
-                      <Slider
-                        min={field.min}
-                        max={field.max}
-                        step={field.step}
-                        value={[Number(params[field.key] ?? field.min ?? 0)]}
-                        onValueChange={(value) => setParams({ ...params, [field.key]: Array.isArray(value) ? value[0] : value })}
-                      />
-                    )}
-                    {field.kind === "color" && (
-                      <input type="color" value={String(params[field.key] || theme.line)} onChange={(event) => setParams({ ...params, [field.key]: event.target.value })} />
-                    )}
-                    {field.kind === "choice" && (
-                      <div className="flex flex-wrap gap-1">
-                        {field.options?.map((option) => (
-                          <button key={option.value} className={`rounded-full px-2 py-1 text-xs ${String(params[field.key]) === option.value ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setParams({ ...params, [field.key]: option.value })}>{option.label}</button>
-                        ))}
-                      </div>
-                    )}
-                    {field.kind === "toggle" && (
-                      <Switch checked={params[field.key] === true} onCheckedChange={(checked) => setParams({ ...params, [field.key]: checked })} />
-                    )}
-                  </div>
-                ))}
-                <p className="text-xs text-[#7a6d62]">双击某一项，回到这项的默认值。</p>
-              </Field>
-            )}
-
-            <Field label="字体与边框">
-              <label className="text-xs text-[#7a6d62]">标题字体</label>
-              <select className="mb-2 h-9 w-full rounded-lg border border-[#e3d7c8] bg-white px-2 text-sm" value={style.titleFont} onChange={(event) => setStyle({ ...style, titleFont: event.target.value })}>
-                {fontChoices.filter((font) => !font.id.endsWith("Bold")).map((font) => <option key={font.id} value={font.id}>{font.name}</option>)}
-              </select>
-              <label className="text-xs text-[#7a6d62]">正文字体</label>
-              <select className="mb-2 h-9 w-full rounded-lg border border-[#e3d7c8] bg-white px-2 text-sm" value={style.bodyFont} onChange={(event) => setStyle({ ...style, bodyFont: event.target.value })}>
-                {fontChoices.filter((font) => !font.id.endsWith("Bold")).map((font) => <option key={font.id} value={font.id}>{font.name}</option>)}
-              </select>
-              <div className="mb-1 flex justify-between text-xs text-[#7a6d62]"><span>标题字号</span><span>{style.titleScale.toFixed(2)}</span></div>
-              <Slider min={0.7} max={1.6} step={0.05} value={[style.titleScale]} onValueChange={(value) => setStyle({ ...style, titleScale: Array.isArray(value) ? value[0] : value })} />
-              <div className="mb-1 mt-2 flex justify-between text-xs text-[#7a6d62]"><span>正文字号</span><span>{style.bodyScale.toFixed(2)}</span></div>
-              <Slider min={0.7} max={1.6} step={0.05} value={[style.bodyScale]} onValueChange={(value) => setStyle({ ...style, bodyScale: Array.isArray(value) ? value[0] : value })} />
-              <div className="mt-2 flex gap-3 text-xs">
-                <label>标题色 <input type="color" value={style.titleColor || theme.ink} onChange={(event) => setStyle({ ...style, titleColor: event.target.value })} /></label>
-                <label>正文色 <input type="color" value={style.bodyColor || theme.ink} onChange={(event) => setStyle({ ...style, bodyColor: event.target.value })} /></label>
-              </div>
-              <label className="mt-2 flex h-8 cursor-pointer items-center justify-center rounded-lg border border-dashed border-[#e3d7c8] text-xs">
-                上传字体，只留在这台电脑
-                <input type="file" accept=".ttf,.otf" className="hidden" onChange={async (event) => {
-                  const file = event.target.files?.[0];
-                  if (!file) return;
-                  const bytes = await file.arrayBuffer();
-                  const id = `user-${Date.now()}`;
-                  await registerFont(id, id, bytes);
-                  setCustomFonts((prev) => ({ ...prev, [id]: bytes }));
-                  setFontChoices((prev) => [...prev, { id, name: file.name }]);
-                  setStyle((prev) => ({ ...prev, titleFont: id }));
-                }} />
-              </label>
-              <p className="mt-2 text-xs leading-5 text-[#7a6d62]">思源黑体、思源宋体、霞鹜文楷、站酷快乐体均为 SIL OFL，可商用。许可全文在字体目录。</p>
-              <div className="mt-3 flex items-center justify-between text-sm">
-                <span>纸面边框</span>
-                <Switch checked={style.borderOn} onCheckedChange={(checked) => setStyle({ ...style, borderOn: checked })} />
-              </div>
-              {style.borderOn && (
-                <div className="mt-2 space-y-2">
-                  <input type="color" value={style.borderColor || theme.accent} onChange={(event) => setStyle({ ...style, borderColor: event.target.value })} />
-                  <Slider min={0.6} max={4} step={0.1} value={[style.borderWidth]} onValueChange={(value) => setStyle({ ...style, borderWidth: Array.isArray(value) ? value[0] : value })} />
-                  <Slider min={0} max={8} step={0.5} value={[style.borderRadius]} onValueChange={(value) => setStyle({ ...style, borderRadius: Array.isArray(value) ? value[0] : value })} />
-                </div>
-              )}
-              {paperId === "cornell" && mode === "sheet" && (
-                <div className="mt-3 space-y-2">
-                  <div className="flex justify-between text-xs text-[#7a6d62]"><span>线索栏比例</span><span>{Math.round(style.cueRatio * 100)}%</span></div>
-                  <Slider min={0.18} max={0.42} step={0.01} value={[style.cueRatio]} onValueChange={(value) => setStyle({ ...style, cueRatio: Array.isArray(value) ? value[0] : value })} />
-                  <div className="flex justify-between text-xs text-[#7a6d62]"><span>总结栏比例</span><span>{Math.round(style.summaryRatio * 100)}%</span></div>
-                  <Slider min={0.1} max={0.28} step={0.01} value={[style.summaryRatio]} onValueChange={(value) => setStyle({ ...style, summaryRatio: Array.isArray(value) ? value[0] : value })} />
-                  <label className="text-xs">栏线颜色 <input type="color" value={style.ruleColor || theme.accent} onChange={(event) => setStyle({ ...style, ruleColor: event.target.value })} /></label>
-                </div>
-              )}
-              <p className="mt-2 text-xs text-[#7a6d62]">点纸上的标题可以改字，双击可以隐藏。</p>
-            </Field>
-
-            <Field label="形状">
-              <div className="grid grid-cols-3 gap-1">
-                {SHAPE_LIBRARY.map((item) => (
-                  <button key={item.kind} className="rounded-lg border border-[#e3d7c8] px-2 py-2 text-xs" onClick={() => addShape(item.kind)}>{item.name}</button>
-                ))}
-              </div>
-            </Field>
-
-            <Field label="图层">
-              {[...stickers.map((item) => ({ id: item.id, name: "贴纸", z: item.z })), ...shapes.map((item) => ({ id: item.id, name: SHAPE_LIBRARY.find((shape) => shape.kind === item.kind)?.name ?? "形状", z: item.z }))]
-                .sort((a, b) => b.z - a.z)
-                .map((item) => (
-                  <button key={item.id} className={`mb-1 flex w-full justify-between rounded-lg border px-2 py-1 text-xs ${selected === item.id ? "border-[#3a322c] bg-[#efe6d8]" : "border-[#e3d7c8]"}`} onClick={() => setSelected(item.id)}>
-                    <span>{item.name}</span><span>{item.z}</span>
-                  </button>
-                ))}
-              {selectedShape && (
-                <div className="mt-2 space-y-2">
-                  <label className="text-xs">填充 <input type="color" value={selectedShape.fill} onChange={(event) => updateShape({ fill: event.target.value })} /></label>
-                  <label className="ml-2 text-xs">描边 <input type="color" value={selectedShape.stroke} onChange={(event) => updateShape({ stroke: event.target.value })} /></label>
-                  <Slider min={40} max={Math.round(spec.widthPx * 0.6)} value={[selectedShape.w]} onValueChange={(value) => {
-                    const w = Array.isArray(value) ? value[0] : value;
-                    updateShape({ w, h: w * (selectedShape.h / selectedShape.w) });
-                  }} />
-                  <Slider min={1} max={12} value={[selectedShape.strokeWidth]} onValueChange={(value) => updateShape({ strokeWidth: Array.isArray(value) ? value[0] : value })} />
-                  <Slider min={0.15} max={1} step={0.05} value={[selectedShape.opacity]} onValueChange={(value) => updateShape({ opacity: Array.isArray(value) ? value[0] : value })} />
-                  <Slider min={-180} max={180} value={[selectedShape.rotation]} onValueChange={(value) => updateShape({ rotation: Array.isArray(value) ? value[0] : value })} />
-                  <div className="flex flex-wrap gap-1">
-                    <Button size="sm" variant="outline" onClick={() => updateShape({ z: selectedShape.z + 1 })}>上移</Button>
-                    <Button size="sm" variant="outline" onClick={() => updateShape({ z: selectedShape.z - 1 })}>下移</Button>
-                    <Button size="sm" variant="outline" onClick={() => setClipboard(selectedShape)}>复制</Button>
-                    <Button size="sm" variant="outline" onClick={() => clipboard && addShape(clipboard.kind, clipboard)}>粘贴</Button>
-                    <Button size="sm" variant="ghost" onClick={() => { setShapes((list) => list.filter((item) => item.id !== selected)); setSelected(null); }}>删除</Button>
-                  </div>
-                </div>
-              )}
-            </Field>
-
-            <Field label="素材">
-              <div className="mb-2 flex flex-wrap gap-1">
-                {categories.map((item) => (
-                  <button key={item} className={`rounded-full px-2 py-1 text-xs ${stickerFilter === item ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setStickerFilter(item)}>{item}</button>
-                ))}
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {visibleStickers.map((item) => (
-                  <button key={item.id} className="rounded-xl border border-[#e3d7c8] bg-white p-2" onClick={() => { addSticker(item); if (mode === "book") setLogoSrc(item.src); }}>
-                    <img src={item.src} alt={item.name} className="h-12 w-full object-contain" />
-                    <span className="mt-1 block text-xs">{item.name}</span>
-                  </button>
-                ))}
-              </div>
-              <label className="mt-2 flex h-8 cursor-pointer items-center justify-center rounded-lg border border-dashed border-[#e3d7c8] text-xs">
-                上传自己的素材
-                <input type="file" accept="image/*" className="hidden" onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (!file) return;
-                  const src = URL.createObjectURL(file);
-                  const item = { id: `upload-${Date.now()}`, name: file.name, category: "上传", src };
-                  setLibrary((list) => [item, ...list]);
-                  addSticker(item);
-                }} />
-              </label>
-              <p className="mt-2 text-xs leading-5 text-[#7a6d62]">内置素材为好纸原创，MIT 许可。点一下放到纸上，拖动调整位置。</p>
-            </Field>
-
-            {selectedSticker && (
-              <Field label="当前素材">
-                <label className="text-xs text-[#7a6d62]">大小</label>
-                <Slider min={40} max={Math.round(spec.widthPx * 0.6)} value={[selectedSticker.w]} onValueChange={(value) => {
-                  const w = Array.isArray(value) ? value[0] : value;
-                  updateSelected({ w, h: w * (selectedSticker.h / selectedSticker.w) });
-                }} />
-                <label className="mt-2 block text-xs text-[#7a6d62]">旋转</label>
-                <Slider min={-180} max={180} value={[selectedSticker.rotation]} onValueChange={(value) => updateSelected({ rotation: Array.isArray(value) ? value[0] : value })} />
-                <div className="mt-2 flex gap-2">
-                  <Button size="sm" variant="outline" onClick={() => updateSelected({ z: selectedSticker.z + 1 })}>上移一层</Button>
-                  <Button size="sm" variant="outline" onClick={() => updateSelected({ z: selectedSticker.z - 1 })}>下移一层</Button>
-                  <Button size="sm" variant="ghost" onClick={() => { setStickers((list) => list.filter((item) => item.id !== selected)); setSelected(null); }}>删除</Button>
-                </div>
               </Field>
             )}
           </aside>
-        </main>
+
+          <section className="stage" ref={stageRef}>
+            <div className="stage-meta">
+              <span>{mode === "book" ? `${current?.title} · ${pageIndex + 1}/${pages.length}` : picking ? "纸型索引 / 24 款版式" : layout.name}</span>
+              {mode === "book" && (
+                <span className="flex gap-2">
+                  <Button size="sm" variant="outline" disabled={pageIndex <= 0} onClick={() => setPageIndex((value) => value - 1)}>上一页</Button>
+                  <Button size="sm" variant="outline" disabled={pageIndex >= pages.length - 1} onClick={() => setPageIndex((value) => value + 1)}>下一页</Button>
+                </span>
+              )}
+              {mode === "sheet" && !picking && <Button size="sm" variant="outline" onClick={() => setPicking(true)}>返回索引墙</Button>}
+              {mode === "sheet" && !picking && <Button size="sm" variant={tool === "text" ? "default" : "outline"} onClick={() => setTool(tool === "text" ? "select" : "text")}>文本框</Button>}
+            </div>
+            <div className="stage-canvas">
+              <canvas
+                ref={canvasRef}
+                className="paper-shadow"
+                onPointerDown={onPointerDown}
+                onPointerMove={onPointerMove}
+                onPointerUp={() => { drag.current = null; }}
+                onDoubleClick={(event) => {
+                  if (mode !== "sheet" || picking) return;
+                  const point = pointerPos(event);
+                  const box = [...textBoxes].reverse().find((item) => point.x >= item.x && point.x <= item.x + item.w && point.y >= item.y && point.y <= item.y + item.h);
+                  if (box) {
+                    setSelected(box.id);
+                    setEditingBox(box.id);
+                  }
+                }}
+              />
+              {editingBox && selectedBox && (
+                <textarea
+                  className="text-editor"
+                  autoFocus
+                  value={selectedBox.text}
+                  onChange={(event) => updateBox({ text: event.target.value })}
+                  onBlur={() => setEditingBox(null)}
+                />
+              )}
+            </div>
+            {status && <p className="status">{status}</p>}
+          </section>
+
+          <aside className="panel inspector">
+            {selectedBox ? (
+              <Field label="文本框">
+                <label className="text-xs">字体</label>
+                <select className="field" value={selectedBox.font} onChange={(event) => updateBox({ font: event.target.value })}>
+                  {fontChoices.filter((font) => !font.id.endsWith("Bold")).map((font) => <option key={font.id} value={font.id}>{font.name}</option>)}
+                </select>
+                <label className="mt-2 block text-xs">字号 {Math.round(selectedBox.size)}</label>
+                <Slider min={12} max={96} value={[selectedBox.size]} onValueChange={(value) => updateBox({ size: Array.isArray(value) ? value[0] : value })} />
+                <label className="mt-2 block text-xs">颜色 <input type="color" value={selectedBox.color} onChange={(event) => updateBox({ color: event.target.value })} /></label>
+                <label className="mt-2 block text-xs">粗细</label>
+                <div className="flex gap-1">{([400, 500, 600, 700] as const).map((weight) => <button key={weight} className={`rounded border px-2 py-1 text-xs ${selectedBox.weight === weight ? "bg-[#efe6d8]" : ""}`} onClick={() => updateBox({ weight })}>{weight}</button>)}</div>
+                <label className="mt-2 block text-xs">对齐</label>
+                <div className="flex gap-1">{(["left", "center", "right"] as const).map((align) => <button key={align} className={`rounded border px-2 py-1 text-xs ${selectedBox.align === align ? "bg-[#efe6d8]" : ""}`} onClick={() => updateBox({ align })}>{align === "left" ? "左" : align === "center" ? "中" : "右"}</button>)}</div>
+                <label className="mt-2 block text-xs">行距 {selectedBox.lineHeight.toFixed(2)}</label>
+                <Slider min={1} max={2.2} step={0.05} value={[selectedBox.lineHeight]} onValueChange={(value) => updateBox({ lineHeight: Array.isArray(value) ? value[0] : value })} />
+                <label className="mt-2 block text-xs">透明度 {selectedBox.opacity.toFixed(2)}</label>
+                <Slider min={0.15} max={1} step={0.05} value={[selectedBox.opacity]} onValueChange={(value) => updateBox({ opacity: Array.isArray(value) ? value[0] : value })} />
+                <label className="mt-2 block text-xs">旋转 {selectedBox.rotation}°</label>
+                <Slider min={-180} max={180} value={[selectedBox.rotation]} onValueChange={(value) => updateBox({ rotation: Array.isArray(value) ? value[0] : value })} />
+                <div className="mt-3 flex flex-wrap gap-1">
+                  <Button size="sm" variant="outline" onClick={() => updateBox({ z: selectedLayerZ + 1 })}>上移</Button>
+                  <Button size="sm" variant="outline" onClick={() => updateBox({ z: selectedLayerZ - 1 })}>下移</Button>
+                  <Button size="sm" variant="outline" onClick={() => {
+                    const copy = { ...selectedBox, id: `text-${Date.now()}`, x: selectedBox.x + 24, y: selectedBox.y + 24, z: selectedBox.z + 1 };
+                    setTextBoxes((list) => [...list, copy]);
+                    setSelected(copy.id);
+                  }}>复制</Button>
+                  <Button size="sm" variant="ghost" onClick={() => { setTextBoxes((list) => list.filter((item) => item.id !== selected)); setSelected(null); }}>删除</Button>
+                </div>
+              </Field>
+            ) : selectedShape ? (
+              <Field label="形状">
+                <label className="text-xs">填充 <input type="color" value={selectedShape.fill} onChange={(event) => setShapes((list) => list.map((item) => item.id === selected ? { ...item, fill: event.target.value } : item))} /></label>
+                <Slider className="mt-2" min={-180} max={180} value={[selectedShape.rotation]} onValueChange={(value) => setShapes((list) => list.map((item) => item.id === selected ? { ...item, rotation: Array.isArray(value) ? value[0] : value } : item))} />
+                <Button className="mt-2" size="sm" variant="ghost" onClick={() => { setShapes((list) => list.filter((item) => item.id !== selected)); setSelected(null); }}>删除</Button>
+              </Field>
+            ) : selectedSticker ? (
+              <Field label="贴纸">
+                <Slider min={40} max={Math.round(spec.widthPx * 0.6)} value={[selectedSticker.w]} onValueChange={(value) => {
+                  const w = Array.isArray(value) ? value[0] : value;
+                  setStickers((list) => list.map((item) => item.id === selected ? { ...item, w, h: w * (selectedSticker.h / selectedSticker.w) } : item));
+                }} />
+                <Slider className="mt-2" min={-180} max={180} value={[selectedSticker.rotation]} onValueChange={(value) => setStickers((list) => list.map((item) => item.id === selected ? { ...item, rotation: Array.isArray(value) ? value[0] : value } : item))} />
+                <Button className="mt-2" size="sm" variant="ghost" onClick={() => { setStickers((list) => list.filter((item) => item.id !== selected)); setSelected(null); }}>删除</Button>
+              </Field>
+            ) : (
+              <>
+                <Field label="纸面参数">
+                  <p className="mb-2 text-xs text-[#7a6d62]">使用场景</p>
+                  <div className="mb-3 flex flex-wrap gap-1">
+                    {USE_SCENES.map((item) => (
+                      <button key={item.id} onClick={() => setScene(item.id)} className={`rounded-full px-2 py-1 text-xs ${scene === item.id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`}>{item.name}</button>
+                    ))}
+                  </div>
+                  <Button size="sm" onClick={() => {
+                    const device = DEVICES.find((item) => item.id === deviceId) ?? { family: "paper" as const, kaleido: false };
+                    const next = recommendParams(device, scene, layout.ruling === "blank" ? "lined" : layout.ruling, stock);
+                    setParams({ ...params, ...next });
+                    if (typeof next.texture === "number") setTexture(next.texture);
+                  }}>推荐参数</Button>
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    {PAPER_STOCKS.map((item) => (
+                      <button key={item.id} onClick={() => setStock(item.id)} className={`rounded-xl border px-2 py-2 text-left text-xs ${stock === item.id ? "border-[#3a322c] bg-[#efe6d8]" : ""}`}>{item.name}</button>
+                    ))}
+                  </div>
+                  <label className="mt-3 block text-xs">纹理 {texture.toFixed(2)}</label>
+                  <Slider min={0} max={1} step={0.05} value={[texture]} onValueChange={(value) => setTexture(Array.isArray(value) ? value[0] : value)} />
+                  <label className="mt-3 block text-xs">间距 {Number(params.spacingMm)} mm</label>
+                  <Slider min={4} max={14} step={0.5} value={[Number(params.spacingMm)]} onValueChange={(value) => setParams({ ...params, spacingMm: Array.isArray(value) ? value[0] : value })} />
+                  <label className="mt-3 block text-xs">边距 {Number(params.marginMm)} mm</label>
+                  <Slider min={6} max={22} step={0.5} value={[Number(params.marginMm)]} onValueChange={(value) => setParams({ ...params, marginMm: Array.isArray(value) ? value[0] : value })} />
+                  {layout.split !== "full" && (
+                    <>
+                      <label className="mt-3 block text-xs">分栏比例 {Math.round(Number(params.splitRatio) * 100)}%</label>
+                      <Slider min={0.18} max={0.62} step={0.01} value={[Number(params.splitRatio)]} onValueChange={(value) => setParams({ ...params, splitRatio: Array.isArray(value) ? value[0] : value })} />
+                    </>
+                  )}
+                  {(layout.split === "cornell" || layout.split === "mirror") && (
+                    <>
+                      <label className="mt-3 block text-xs">总结栏 {Math.round(Number(params.summaryRatio) * 100)}%</label>
+                      <Slider min={0.1} max={0.32} step={0.01} value={[Number(params.summaryRatio)]} onValueChange={(value) => setParams({ ...params, summaryRatio: Array.isArray(value) ? value[0] : value })} />
+                    </>
+                  )}
+                  <p className="mt-3 text-xs text-[#7a6d62]">分栏线可以直接在纸上拖动。</p>
+                </Field>
+                <Button variant="secondary" onClick={saveCurrent}>收藏这套</Button>
+              </>
+            )}
+          </aside>
+        </div>
       )}
     </div>
   );
 }
 
+function LayoutThumb({ layoutId, params, theme, stock }: { layoutId: string; params: Record<string, ParamValue>; theme: Theme; stock: PaperStockId }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const page = createPage({ widthPx: 180, heightPx: 240, dpi: 72, orientation: "portrait", deviceId: "thumb", deviceName: "thumb", kaleido: false }, theme);
+    page.rect({ t: "rect", x: 0, y: 0, w: 180, h: 240, fill: getStock(stock).color });
+    drawLayoutInBox(page, layoutId, { x: 8, y: 8, w: 164, h: 224 }, { ...params, lineColor: theme.muted });
+    const model = finishPage(layoutId, layoutId, page, theme.paper);
+    canvas.width = 180;
+    canvas.height = 240;
+    const ctx = canvas.getContext("2d");
+    if (ctx) void paintPage(ctx, model);
+  }, [layoutId, params, theme, stock]);
+  return <canvas ref={ref} className="thumb-canvas" />;
+}
+
+function buildIndexPage(spec: ReturnType<typeof pageSpec>, theme: Theme, stock: PaperStockId, texture: number, params: Record<string, ParamValue>) {
+  const page = createPage(spec, theme);
+  page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: getStock(stock).color });
+  page.ops.push({ t: "texture", kind: stock, intensity: texture, seed: 17 });
+  page.text({ t: "text", x: page.mm(14), y: page.mm(14), text: "纸型索引 / 24 款版式", size: page.mm(4.4), color: theme.ink, font: "sans", weight: 600 });
+  for (const cell of indexCells(page.width, page.height, page.mm)) drawLayoutInBox(page, cell.id, cell, { ...params, lineColor: theme.muted });
+  const labels = ["01-30", "31-60", "61-90", "91-120", "纸型"];
+  const gap = page.mm(2);
+  const left = page.mm(12);
+  const width = (page.width - left * 2 - gap * 4) / 5;
+  const y = page.height - page.mm(16);
+  labels.forEach((label, index) => {
+    const x = left + index * (width + gap);
+    page.rect({ t: "rect", x, y, w: width, h: page.mm(8), fill: index === 4 ? "#D7E4F2" : "#F4F7FB", r: page.mm(1.4) });
+    page.text({ t: "text", x: x + width / 2, y: y + page.mm(1.8), text: label, size: page.mm(2.8), color: "#6E8194", font: "sans", align: "center" });
+  });
+  return finishPage("index", "纸型索引", page, theme.paper);
+}
+
+function presetTitle(name: string, width: number, height: number): TextBox {
+  return {
+    id: "preset-title",
+    text: name,
+    x: width * 0.08,
+    y: height * 0.05,
+    w: width * 0.5,
+    h: height * 0.06,
+    rotation: 0,
+    z: 1,
+    font: "kuaile",
+    size: width * 0.032,
+    color: "#8A9A72",
+    weight: 500,
+    align: "left",
+    lineHeight: 1.2,
+    opacity: 1,
+  };
+}
+
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div>
+    <div className="mb-4">
       <p className="mb-2 font-serif text-sm tracking-[0.16em] text-[#5c5148]">{label}</p>
       {children}
     </div>

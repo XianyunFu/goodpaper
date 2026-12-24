@@ -87,6 +87,11 @@ async function paintOp(
     ctx.fillStyle = op.color;
     ctx.textBaseline = "top";
     ctx.textAlign = op.align ?? "left";
+    if (op.rotation) {
+      ctx.translate(op.x, op.y);
+      ctx.rotate((op.rotation * Math.PI) / 180);
+      ctx.translate(-op.x, -op.y);
+    }
     if (op.tracking) {
       drawTracked(ctx, op.text, op.x, op.y, op.tracking, op.align ?? "left");
     } else {

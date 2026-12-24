@@ -25,7 +25,8 @@ export async function exportPdf(options: PdfExportOptions): Promise<Uint8Array> 
   }
 
   const pdfPages: PDFPage[] = [];
-  const textures = new Map<string, Awaited<ReturnType<PDFDocument["embedPng"]>>>();
+  const textures = new Map<string, Awaited<ReturnType<PDFDocument["embedJpg"]>>>();
+  const images = new Map<string, Awaited<ReturnType<PDFDocument["embedJpg"]>> | Awaited<ReturnType<PDFDocument["embedPng"]>>>();
   for (const page of options.pages) {
     const width = pxToPt(page.width, options.dpi);
     const height = pxToPt(page.height, options.dpi);
@@ -39,7 +40,7 @@ export async function exportPdf(options: PdfExportOptions): Promise<Uint8Array> 
       color: hex(page.background),
     });
     for (const op of page.ops) {
-      await drawOp(doc, pdfPage, op, options.dpi, page.height, embedded, options.rasterize, textures);
+      await drawOp(doc, pdfPage, op, options.dpi, page.height, embedded, options.rasterize, textures, images);
     }
   }
 
@@ -81,24 +82,25 @@ async function drawOp(
   pageHeightPx: number,
   fonts: Record<string, PDFFont>,
   rasterize: PdfExportOptions["rasterize"],
-  textures: Map<string, Awaited<ReturnType<PDFDocument["embedPng"]>>>,
+  textures: Map<string, Awaited<ReturnType<PDFDocument["embedJpg"]>>>,
+  images: Map<string, Awaited<ReturnType<PDFDocument["embedJpg"]>> | Awaited<ReturnType<PDFDocument["embedPng"]>>>,
 ) {
   const X = (px: number) => pxToPt(px, dpi);
   const Y = (px: number) => pxToPt(pageHeightPx - px, dpi);
 
   if (op.t === "texture") {
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(2, Math.round(page.getWidth() / (72 / dpi)));
-    canvas.height = Math.max(2, Math.round(pageHeightPx));
+    canvas.width = Math.max(2, Math.round(page.getWidth() / (72 / dpi) / 2));
+    canvas.height = Math.max(2, Math.round(pageHeightPx / 2));
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("无法绘制纸纹");
     paintTexture(ctx, canvas.width, canvas.height, op.kind, op.intensity, op.seed);
     const key = `${op.kind}:${op.intensity}:${op.seed}:${canvas.width}x${canvas.height}`;
     let image = textures.get(key);
     if (!image) {
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.62));
       if (!blob) throw new Error("纸纹导出失败");
-      image = await doc.embedPng(new Uint8Array(await blob.arrayBuffer()));
+      image = await doc.embedJpg(new Uint8Array(await blob.arrayBuffer()));
       textures.set(key, image);
     }
     page.drawImage(image, { x: 0, y: 0, width: page.getWidth(), height: page.getHeight() });
@@ -164,7 +166,7 @@ async function drawOp(
     if (op.align === "right") x -= width;
     const y = Y(op.y) - size;
     if (!tracking) {
-      page.drawText(op.text, { x, y, size, font, color: hex(op.color) });
+      page.drawText(op.text, { x, y, size, font, color: hex(op.color), opacity: op.opacity, rotate: degrees(-(op.rotation ?? 0)) });
       return;
     }
     let cursor = x;
@@ -188,8 +190,13 @@ async function drawOp(
     return;
   }
   if (op.t === "image") {
-    const png = await rasterize(op.src, Math.max(2, Math.round(op.w)), Math.max(2, Math.round(op.h)));
-    const image = await doc.embedPng(png);
+    const key = `${op.src}:${Math.round(op.w)}x${Math.round(op.h)}`;
+    let image = images.get(key);
+    if (!image) {
+      const bytes = await rasterize(op.src, Math.max(2, Math.round(op.w)), Math.max(2, Math.round(op.h)));
+      image = bytes[0] === 0xff && bytes[1] === 0xd8 ? await doc.embedJpg(bytes) : await doc.embedPng(bytes);
+      images.set(key, image);
+    }
     page.drawImage(image, {
       x: X(op.x),
       y: Y(op.y + op.h),

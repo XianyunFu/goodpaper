@@ -86,9 +86,8 @@ function write(
   });
 }
 
-function header(page: PageBuilder, title: string, params: Record<string, ParamValue>) {
+function header(page: PageBuilder, _title: string, params: Record<string, ParamValue>) {
   const box = frame(page, params);
-  write(page, "title", title, box.x, box.margin + page.mm(2), page.mm(4.2), "title", { tracking: page.mm(0.35) });
   page.line({
     t: "line",
     x1: box.x,

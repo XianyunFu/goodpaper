@@ -105,6 +105,9 @@ export type DrawOp =
       weight?: FontWeight;
       align?: "left" | "center" | "right";
       tracking?: number;
+      opacity?: number;
+      rotation?: number;
+      boxId?: string;
     }
   | { t: "image"; src: string; x: number; y: number; w: number; h: number; rotation: number; opacity?: number }
   | { t: "poly"; points: { x: number; y: number }[]; fill?: string; stroke?: string; sw?: number; opacity?: number };
@@ -179,4 +182,10 @@ export interface NotebookOptions {
   logoOpacity?: number;
   logoScope?: "inner" | "all";
   showHeader?: boolean;
+  layoutId?: string;
+  layoutParams?: Record<string, ParamValue>;
+  chapterName?: string;
+  seriesName?: string;
+  headerAlign?: "left" | "center";
+  coverImageBottom?: string;
 }

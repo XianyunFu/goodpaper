@@ -21,7 +21,8 @@ export async function rasterize(src: string, width: number, height: number): Pro
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("无法栅格化素材");
   ctx.drawImage(image, 0, 0, width, height);
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  const photo = /\.jpe?g($|\?)/i.test(src) || src.startsWith("blob:");
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, photo ? "image/jpeg" : "image/png", photo ? 0.72 : undefined));
   if (!blob) throw new Error("素材导出失败");
   return new Uint8Array(await blob.arrayBuffer());
 }

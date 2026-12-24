@@ -1,5 +1,7 @@
 import { dayKey, daysInMonth, weekdayLabels, weekdayOf, weeksOfYear } from "./calendar";
 import { createPage, finishPage } from "./page";
+import { withPaperTexture } from "./papers";
+import { themeForStock } from "./texture";
 import type { CategoryId, NotebookOptions, PageModel, PageSpec, StickerPlacement, Theme } from "./types";
 
 interface Section {
@@ -32,6 +34,9 @@ export function buildNotebook(
   options: NotebookOptions,
   stickers: StickerPlacement[] = [],
 ): PageModel[] {
+  const stock = options.stock ?? "cream";
+  const texture = options.texture ?? 0.35;
+  theme = themeForStock(theme, stock);
   const state: BuildState = {
     spec,
     theme,
@@ -115,7 +120,7 @@ export function buildNotebook(
   drawNote(state, noteStart + 1, "方格笔记", "grid");
   drawNote(state, noteStart + 2, "点阵笔记", "dot");
 
-  return state.pages;
+  return state.pages.map((page) => withPaperTexture(page, stock, texture));
 }
 
 function planPages(options: NotebookOptions): string[] {

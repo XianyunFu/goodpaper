@@ -1,6 +1,7 @@
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, degrees, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { pxToPt } from "./devices";
+import { paintTexture } from "./texture";
 import type { DrawOp, FontPack, PageModel } from "./types";
 
 export interface PdfExportOptions {
@@ -24,6 +25,7 @@ export async function exportPdf(options: PdfExportOptions): Promise<Uint8Array> 
   const serifBold = await doc.embedFont(options.fonts.serifBold, { subset: true });
 
   const pdfPages: PDFPage[] = [];
+  const textures = new Map<string, Awaited<ReturnType<PDFDocument["embedPng"]>>>();
   for (const page of options.pages) {
     const width = pxToPt(page.width, options.dpi);
     const height = pxToPt(page.height, options.dpi);
@@ -37,7 +39,7 @@ export async function exportPdf(options: PdfExportOptions): Promise<Uint8Array> 
       color: hex(page.background),
     });
     for (const op of page.ops) {
-      await drawOp(doc, pdfPage, op, options.dpi, page.height, { sans, sansBold, serif, serifBold }, options.rasterize);
+      await drawOp(doc, pdfPage, op, options.dpi, page.height, { sans, sansBold, serif, serifBold }, options.rasterize, textures);
     }
   }
 
@@ -79,10 +81,29 @@ async function drawOp(
   pageHeightPx: number,
   fonts: { sans: PDFFont; sansBold: PDFFont; serif: PDFFont; serifBold: PDFFont },
   rasterize: PdfExportOptions["rasterize"],
+  textures: Map<string, Awaited<ReturnType<PDFDocument["embedPng"]>>>,
 ) {
   const X = (px: number) => pxToPt(px, dpi);
   const Y = (px: number) => pxToPt(pageHeightPx - px, dpi);
 
+  if (op.t === "texture") {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(2, Math.round(page.getWidth() / (72 / dpi)));
+    canvas.height = Math.max(2, Math.round(pageHeightPx));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("无法绘制纸纹");
+    paintTexture(ctx, canvas.width, canvas.height, op.kind, op.intensity, op.seed);
+    const key = `${op.kind}:${op.intensity}:${op.seed}:${canvas.width}x${canvas.height}`;
+    let image = textures.get(key);
+    if (!image) {
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("纸纹导出失败");
+      image = await doc.embedPng(new Uint8Array(await blob.arrayBuffer()));
+      textures.set(key, image);
+    }
+    page.drawImage(image, { x: 0, y: 0, width: page.getWidth(), height: page.getHeight() });
+    return;
+  }
   if (op.t === "rect") {
     page.drawRectangle({
       x: X(op.x),
@@ -92,6 +113,8 @@ async function drawOp(
       color: op.fill ? hex(op.fill) : undefined,
       borderColor: op.stroke ? hex(op.stroke) : undefined,
       borderWidth: op.stroke ? X(op.sw ?? 1) : undefined,
+      opacity: op.opacity,
+      borderOpacity: op.opacity,
     });
     return;
   }
@@ -101,6 +124,8 @@ async function drawOp(
       end: { x: X(op.x2), y: Y(op.y2) },
       thickness: Math.max(0.4, X(op.sw)),
       color: hex(op.color),
+      opacity: op.opacity,
+      dashArray: op.dash?.map((value) => X(value)),
     });
     return;
   }
@@ -112,6 +137,8 @@ async function drawOp(
       color: op.fill ? hex(op.fill) : undefined,
       borderColor: op.stroke ? hex(op.stroke) : undefined,
       borderWidth: op.stroke ? X(op.sw ?? 1) : undefined,
+      opacity: op.opacity,
+      borderOpacity: op.opacity,
     });
     return;
   }

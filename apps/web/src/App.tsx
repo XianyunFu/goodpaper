@@ -2,11 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CATEGORIES,
   DEVICES,
+  PAPER_STOCKS,
   PAPERS,
   THEMES,
+  USE_SCENES,
   buildNotebook,
   createPage,
   drawPaper,
+  recommendParams,
+  themeForStock,
   exportFilename,
   exportPdf,
   finishPage,
@@ -17,7 +21,9 @@ import {
   paintPage,
   type CategoryId,
   type Orientation,
+  type PaperStockId,
   type ParamValue,
+  type UseScene,
   type StickerPlacement,
   type Theme,
 } from "@goodpaper/core";
@@ -67,6 +73,9 @@ export default function App() {
   const [customTheme, setCustomTheme] = useState<Theme | null>(null);
   const [paperId, setPaperId] = useState("dot");
   const [params, setParams] = useState<Record<string, ParamValue>>({ ...getPaper("dot").defaults });
+  const [scene, setScene] = useState<UseScene>("journal");
+  const [stock, setStock] = useState<PaperStockId>("cream");
+  const [texture, setTexture] = useState(0.4);
   const [title, setTitle] = useState("手账本");
   const [owner, setOwner] = useState("");
   const [year, setYear] = useState(2027);
@@ -83,7 +92,8 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ id: string; dx: number; dy: number } | null>(null);
 
-  const theme = customTheme ?? getTheme(themeId);
+  const baseTheme = customTheme ?? getTheme(themeId);
+  const theme = themeForStock(baseTheme, stock);
   const spec = useMemo(
     () => pageSpec(deviceId, orientation, deviceId === "custom" ? custom : undefined),
     [deviceId, orientation, custom],
@@ -99,10 +109,12 @@ export default function App() {
         title,
         owner,
         includeDaily,
+        stock,
+        texture,
       }, stickers);
     }
     const page = createPage(spec, theme);
-    drawPaper(page, paperId, params);
+    drawPaper(page, paperId, params, stock, texture);
     stickers
       .slice()
       .sort((a, b) => a.z - b.z)
@@ -118,7 +130,7 @@ export default function App() {
         });
       });
     return [finishPage("sheet", getPaper(paperId).name, page, theme.paper)];
-  }, [mode, spec, theme, category, year, dated, title, owner, includeDaily, paperId, params, stickers]);
+  }, [mode, spec, theme, category, year, dated, title, owner, includeDaily, paperId, params, stickers, stock, texture]);
 
   const current = pages[Math.min(pageIndex, pages.length - 1)] ?? pages[0];
 
@@ -460,10 +472,40 @@ export default function App() {
           </section>
 
           <aside className="order-3 space-y-4 rounded-3xl border border-[#e3d7c8] bg-[#fbf7f1] p-4">
+            <Field label="纸质">
+              <div className="grid grid-cols-2 gap-2">
+                {PAPER_STOCKS.map((item) => (
+                  <button key={item.id} onClick={() => setStock(item.id)} className={`rounded-xl border px-2 py-2 text-left text-xs ${stock === item.id ? "border-[#3a322c] bg-[#efe6d8]" : "border-[#e3d7c8]"}`}>
+                    <i className="mb-1 block h-4 rounded" style={{ background: item.color }} />
+                    {item.name}
+                  </button>
+                ))}
+              </div>
+              <div className="mt-3" onDoubleClick={() => setTexture(0.4)}>
+                <div className="mb-1 flex justify-between text-xs text-[#7a6d62]"><span>纹理强度</span><span>{texture.toFixed(2)}</span></div>
+                <Slider min={0} max={1} step={0.05} value={[texture]} onValueChange={(value) => setTexture(Array.isArray(value) ? value[0] : value)} />
+              </div>
+            </Field>
+
             {mode === "sheet" && (
               <Field label="参数">
+                <p className="mb-2 text-xs text-[#7a6d62]">使用场景</p>
+                <div className="mb-3 flex flex-wrap gap-1">
+                  {USE_SCENES.map((item) => (
+                    <button key={item.id} onClick={() => setScene(item.id)} className={`rounded-full px-2 py-1 text-xs ${scene === item.id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`}>{item.name}</button>
+                  ))}
+                </div>
+                <div className="mb-3 flex gap-2">
+                  <Button size="sm" onClick={() => {
+                    const device = DEVICES.find((item) => item.id === deviceId) ?? { family: "paper" as const, kaleido: false };
+                    const next = recommendParams(device, scene, paperId, stock);
+                    setParams({ ...params, ...next });
+                    if (typeof next.texture === "number") setTexture(next.texture);
+                  }}>推荐参数</Button>
+                  <Button size="sm" variant="outline" onClick={() => { setParams({ ...paper.defaults }); setTexture(0.4); }}>恢复默认</Button>
+                </div>
                 {paper.schema.map((field) => (
-                  <div key={field.key} className="mb-3">
+                  <div key={field.key} className="mb-3" onDoubleClick={() => setParams({ ...params, [field.key]: paper.defaults[field.key] })}>
                     <div className="mb-1 flex justify-between text-xs text-[#7a6d62]">
                       <span>{field.label}</span>
                       <span>{String(params[field.key] || (field.kind === "color" ? theme.line : ""))}{field.unit ?? ""}</span>
@@ -480,8 +522,19 @@ export default function App() {
                     {field.kind === "color" && (
                       <input type="color" value={String(params[field.key] || theme.line)} onChange={(event) => setParams({ ...params, [field.key]: event.target.value })} />
                     )}
+                    {field.kind === "choice" && (
+                      <div className="flex flex-wrap gap-1">
+                        {field.options?.map((option) => (
+                          <button key={option.value} className={`rounded-full px-2 py-1 text-xs ${String(params[field.key]) === option.value ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setParams({ ...params, [field.key]: option.value })}>{option.label}</button>
+                        ))}
+                      </div>
+                    )}
+                    {field.kind === "toggle" && (
+                      <Switch checked={params[field.key] === true} onCheckedChange={(checked) => setParams({ ...params, [field.key]: checked })} />
+                    )}
                   </div>
                 ))}
+                <p className="text-xs text-[#7a6d62]">双击某一项，回到这项的默认值。</p>
               </Field>
             )}
 

@@ -1,3 +1,4 @@
+import { paintTexture } from "./texture";
 import type { DrawOp, PageModel } from "./types";
 
 export interface CanvasFontSet {
@@ -20,7 +21,7 @@ export async function paintPage(
   ctx.fillStyle = page.background;
   ctx.fillRect(0, 0, page.width, page.height);
   for (const op of page.ops) {
-    await paintOp(ctx, op, fonts, loadImage);
+    await paintOp(ctx, op, fonts, loadImage, page.width, page.height);
   }
   ctx.restore();
 }
@@ -30,7 +31,15 @@ async function paintOp(
   op: DrawOp,
   fonts: CanvasFontSet,
   loadImage?: (src: string) => Promise<CanvasImageSource>,
+  width = 0,
+  height = 0,
 ) {
+  if (op.t === "texture") {
+    paintTexture(ctx, width, height, op.kind, op.intensity, op.seed);
+    return;
+  }
+  ctx.save();
+  if ("opacity" in op && op.opacity != null) ctx.globalAlpha = op.opacity;
   if (op.t === "rect") {
     roundRect(ctx, op.x, op.y, op.w, op.h, op.r ?? 0);
     if (op.fill) {
@@ -42,16 +51,19 @@ async function paintOp(
       ctx.lineWidth = op.sw ?? 1;
       ctx.stroke();
     }
+    ctx.restore();
     return;
   }
   if (op.t === "line") {
     ctx.beginPath();
     ctx.strokeStyle = op.color;
     ctx.lineWidth = op.sw;
-    ctx.lineCap = "butt";
+    ctx.lineCap = op.dash ? "round" : "butt";
+    if (op.dash) ctx.setLineDash(op.dash);
     ctx.moveTo(op.x1, op.y1);
     ctx.lineTo(op.x2, op.y2);
     ctx.stroke();
+    ctx.restore();
     return;
   }
   if (op.t === "circle") {
@@ -66,6 +78,7 @@ async function paintOp(
       ctx.lineWidth = op.sw ?? 1;
       ctx.stroke();
     }
+    ctx.restore();
     return;
   }
   if (op.t === "text") {
@@ -81,6 +94,7 @@ async function paintOp(
       ctx.fillText(op.text, op.x, op.y);
     }
     ctx.textAlign = "left";
+    ctx.restore();
     return;
   }
   if (op.t === "image" && loadImage) {
@@ -91,6 +105,7 @@ async function paintOp(
     ctx.drawImage(image, -op.w / 2, -op.h / 2, op.w, op.h);
     ctx.restore();
   }
+  ctx.restore();
 }
 
 function drawTracked(

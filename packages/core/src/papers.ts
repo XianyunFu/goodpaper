@@ -1,5 +1,6 @@
-import type { PageBuilder, PaperModule, ParamValue } from "./types";
+import type { DotShape, LineStyle, PageBuilder, PaperModule, PaperStockId, ParamValue } from "./types";
 import { contentBox } from "./page";
+import { getStock } from "./texture";
 
 function num(params: Record<string, ParamValue>, key: string, fallback: number): number {
   const value = params[key];
@@ -15,6 +16,30 @@ const spacingField = { key: "spacingMm", label: "间距", kind: "number" as cons
 const lineField = { key: "lineWidth", label: "线宽", kind: "number" as const, min: 0.6, max: 3, step: 0.1, unit: "" };
 const marginField = { key: "marginMm", label: "边距", kind: "number" as const, min: 6, max: 22, step: 0.5, unit: "mm" };
 const colorField = { key: "lineColor", label: "线色", kind: "color" as const };
+const opacityField = { key: "lineOpacity", label: "透明度", kind: "number" as const, min: 0.2, max: 1, step: 0.05, unit: "" };
+const styleField = {
+  key: "lineStyle",
+  label: "线型",
+  kind: "choice" as const,
+  options: [
+    { value: "solid", label: "实线" },
+    { value: "dashed", label: "虚线" },
+    { value: "dotted", label: "点线" },
+  ],
+};
+const dotField = {
+  key: "dotShape",
+  label: "点形",
+  kind: "choice" as const,
+  options: [
+    { value: "circle", label: "圆点" },
+    { value: "cross", label: "十字" },
+    { value: "square", label: "小方块" },
+  ],
+};
+const dotSizeField = { key: "dotSize", label: "点大小", kind: "number" as const, min: 0.2, max: 1.2, step: 0.05, unit: "mm" };
+const majorField = { key: "gridMajor", label: "主次格", kind: "toggle" as const };
+const lineBits = [opacityField, styleField];
 
 function frame(page: PageBuilder, params: Record<string, ParamValue>) {
   const margin = page.mm(num(params, "marginMm", 12));
@@ -53,7 +78,31 @@ function header(page: PageBuilder, title: string, params: Record<string, ParamVa
 }
 
 function lineColor(page: PageBuilder, params: Record<string, ParamValue>) {
-  return str(params, "lineColor", page.theme.line);
+  return str(params, "lineColor", "") || page.theme.line;
+}
+
+function opacity(params: Record<string, ParamValue>) {
+  return num(params, "lineOpacity", 0.9);
+}
+
+function dashFor(page: PageBuilder, params: Record<string, ParamValue>) {
+  const style = str(params, "lineStyle", "solid") as LineStyle;
+  if (style === "dashed") return [page.mm(1.6), page.mm(1.1)];
+  if (style === "dotted") return [page.mm(0.35), page.mm(1.1)];
+  return undefined;
+}
+
+function rule(
+  page: PageBuilder,
+  params: Record<string, ParamValue>,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  color: string,
+  sw: number,
+) {
+  page.line({ t: "line", x1, y1, x2, y2, color, sw, dash: dashFor(page, params), opacity: opacity(params) });
 }
 
 function stroke(page: PageBuilder, params: Record<string, ParamValue>) {
@@ -68,14 +117,14 @@ export const PAPERS: PaperModule[] = [
     name: "横线",
     summary: "适合长段笔记和日记",
     categories: ["study", "work", "journal"],
-    schema: [spacingField, lineField, marginField, colorField],
-    defaults: { spacingMm: 8, lineWidth: 1.1, marginMm: 12, lineColor: "" },
+    schema: [spacingField, lineField, marginField, colorField, ...lineBits],
+    defaults: { spacingMm: 8, lineWidth: 1.1, marginMm: 12, lineColor: "", lineOpacity: 0.9, lineStyle: "solid" },
     draw(page, params) {
       const box = header(page, "横线笔记", params);
       const gap = page.mm(num(params, "spacingMm", 8));
-      const color = lineColor(page, params) || page.theme.line;
+      const color = lineColor(page, params);
       for (let y = box.y + gap; y < box.y + box.h; y += gap) {
-        page.line({ t: "line", x1: box.x, y1: y, x2: box.x + box.w, y2: y, color, sw: stroke(page, params) });
+        rule(page, params, box.x, y, box.x + box.w, y, color, stroke(page, params));
       }
     },
   },
@@ -84,18 +133,23 @@ export const PAPERS: PaperModule[] = [
     name: "方格",
     summary: "适合公式、表格和手帐排版",
     categories: ["study", "journal"],
-    schema: [spacingField, lineField, marginField, colorField],
-    defaults: { spacingMm: 6, lineWidth: 1, marginMm: 12, lineColor: "" },
+    schema: [spacingField, lineField, marginField, colorField, ...lineBits, majorField],
+    defaults: { spacingMm: 6, lineWidth: 1, marginMm: 12, lineColor: "", lineOpacity: 0.9, lineStyle: "solid", gridMajor: false },
     draw(page, params) {
       const box = header(page, "方格笔记", params);
       const gap = page.mm(num(params, "spacingMm", 6));
-      const color = lineColor(page, params) || page.theme.line;
+      const color = lineColor(page, params);
       const sw = stroke(page, params);
+      const major = params.gridMajor === true;
+      let index = 0;
       for (let x = box.x; x <= box.x + box.w + 0.5; x += gap) {
-        page.line({ t: "line", x1: x, y1: box.y, x2: x, y2: box.y + box.h, color, sw });
+        rule(page, params, x, box.y, x, box.y + box.h, color, major && index % 5 === 0 ? sw * 1.8 : sw);
+        index += 1;
       }
+      index = 0;
       for (let y = box.y; y <= box.y + box.h + 0.5; y += gap) {
-        page.line({ t: "line", x1: box.x, y1: y, x2: box.x + box.w, y2: y, color, sw });
+        rule(page, params, box.x, y, box.x + box.w, y, color, major && index % 5 === 0 ? sw * 1.8 : sw);
+        index += 1;
       }
     },
   },
@@ -104,16 +158,25 @@ export const PAPERS: PaperModule[] = [
     name: "点阵",
     summary: "留白更多，适合子弹笔记",
     categories: ["journal", "calendar"],
-    schema: [spacingField, lineField, marginField, colorField],
-    defaults: { spacingMm: 5.5, lineWidth: 1.6, marginMm: 12, lineColor: "" },
+    schema: [spacingField, lineField, marginField, colorField, opacityField, dotField, dotSizeField],
+    defaults: { spacingMm: 5.5, lineWidth: 1.6, marginMm: 12, lineColor: "", lineOpacity: 0.9, dotShape: "circle", dotSize: 0.38 },
     draw(page, params) {
       const box = header(page, "点阵笔记", params);
       const gap = page.mm(num(params, "spacingMm", 5.5));
-      const color = lineColor(page, params) || page.theme.muted;
-      const r = Math.max(page.mm(0.32), stroke(page, params) * 0.9);
+      const color = str(params, "lineColor", "") || page.theme.muted;
+      const r = page.mm(num(params, "dotSize", 0.38));
+      const shape = str(params, "dotShape", "circle") as DotShape;
+      const alpha = opacity(params);
       for (let y = box.y; y <= box.y + box.h; y += gap) {
         for (let x = box.x; x <= box.x + box.w; x += gap) {
-          page.circle({ t: "circle", x, y, r, fill: color });
+          if (shape === "square") {
+            page.rect({ t: "rect", x: x - r, y: y - r, w: r * 2, h: r * 2, fill: color, opacity: alpha });
+          } else if (shape === "cross") {
+            page.line({ t: "line", x1: x - r * 1.6, y1: y, x2: x + r * 1.6, y2: y, color, sw: Math.max(1, r * 0.7), opacity: alpha });
+            page.line({ t: "line", x1: x, y1: y - r * 1.6, x2: x, y2: y + r * 1.6, color, sw: Math.max(1, r * 0.7), opacity: alpha });
+          } else {
+            page.circle({ t: "circle", x, y, r, fill: color, opacity: alpha });
+          }
         }
       }
     },
@@ -259,12 +322,28 @@ export function drawPaper(
   page: PageBuilder,
   paperId: string,
   params: Record<string, ParamValue>,
+  stockId: PaperStockId = "cream",
+  texture = 0.4,
 ) {
   const paper = getPaper(paperId);
   const merged = { ...paper.defaults, ...params };
   if (!merged.lineColor) merged.lineColor = page.theme.line;
-  page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: page.theme.paper });
+  const stock = getStock(stockId);
+  page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: stock.color });
+  page.ops.push({ t: "texture", kind: stock.id, intensity: texture, seed: 17 });
   paper.draw(page, merged);
+}
+
+export function withPaperTexture<T extends { background: string; ops: PageBuilder["ops"] }>(
+  page: T,
+  stockId: PaperStockId,
+  texture: number,
+): T {
+  const stock = getStock(stockId);
+  const ops = [...page.ops];
+  const insertAt = ops[0]?.t === "rect" && ops[0].x === 0 && ops[0].y === 0 ? 1 : 0;
+  ops.splice(insertAt, 0, { t: "texture", kind: stock.id, intensity: texture, seed: 17 });
+  return { ...page, background: stock.color, ops };
 }
 
 export { contentBox };

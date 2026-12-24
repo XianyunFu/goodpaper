@@ -42,15 +42,20 @@ export interface Theme {
 }
 
 export type ParamValue = number | string | boolean;
+export type PaperStockId = "white" | "ivory" | "cream" | "kraft" | "watercolor" | "laid" | "recycled" | "dark";
+export type UseScene = "student" | "kaoyan" | "teacher" | "office" | "journal" | "drawing";
+export type LineStyle = "solid" | "dashed" | "dotted";
+export type DotShape = "circle" | "cross" | "square";
 
 export interface ParamField {
   key: string;
   label: string;
-  kind: "number" | "color" | "toggle" | "text";
+  kind: "number" | "color" | "toggle" | "text" | "choice";
   min?: number;
   max?: number;
   step?: number;
   unit?: string;
+  options?: { value: string; label: string }[];
 }
 
 export interface PaperModule {
@@ -84,9 +89,10 @@ export interface LinkArea {
 }
 
 export type DrawOp =
-  | { t: "rect"; x: number; y: number; w: number; h: number; fill?: string; stroke?: string; sw?: number; r?: number }
-  | { t: "line"; x1: number; y1: number; x2: number; y2: number; color: string; sw: number }
-  | { t: "circle"; x: number; y: number; r: number; fill?: string; stroke?: string; sw?: number }
+  | { t: "rect"; x: number; y: number; w: number; h: number; fill?: string; stroke?: string; sw?: number; r?: number; opacity?: number }
+  | { t: "line"; x1: number; y1: number; x2: number; y2: number; color: string; sw: number; dash?: number[]; opacity?: number }
+  | { t: "circle"; x: number; y: number; r: number; fill?: string; stroke?: string; sw?: number; opacity?: number }
+  | { t: "texture"; kind: PaperStockId; intensity: number; seed: number }
   | {
       t: "text";
       x: number;
@@ -142,4 +148,6 @@ export interface NotebookOptions {
   title: string;
   owner: string;
   includeDaily: boolean;
+  stock?: PaperStockId;
+  texture?: number;
 }

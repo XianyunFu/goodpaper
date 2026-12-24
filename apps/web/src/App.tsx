@@ -87,6 +87,18 @@ export default function App() {
   const [year, setYear] = useState(2027);
   const [dated, setDated] = useState(true);
   const [includeDaily, setIncludeDaily] = useState(false);
+  const [coverLayout, setCoverLayout] = useState<"illustration" | "painting" | "band" | "minimal">("illustration");
+  const [coverImage, setCoverImage] = useState("/covers/starry-night.jpg");
+  const [subtitle, setSubtitle] = useState("把一年写成可以翻的书");
+  const [bandText, setBandText] = useState("好纸 · 可书写的一年");
+  const [spineColor, setSpineColor] = useState("#C4785A");
+  const [tocCount, setTocCount] = useState<10 | 20 | 30>(20);
+  const [logoSrc, setLogoSrc] = useState("");
+  const [logoPos, setLogoPos] = useState<"tl" | "tc" | "tr" | "ml" | "mc" | "mr" | "bl" | "bc" | "br">("br");
+  const [logoSize, setLogoSize] = useState(0.08);
+  const [logoOpacity, setLogoOpacity] = useState(0.85);
+  const [logoScope, setLogoScope] = useState<"inner" | "all">("inner");
+  const [showHeader, setShowHeader] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
   const [stickers, setStickers] = useState<StickerPlacement[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -119,6 +131,18 @@ export default function App() {
         stock,
         texture,
         style,
+        coverLayout,
+        coverImage,
+        subtitle,
+        bandText,
+        spineColor,
+        tocCount,
+        logoSrc,
+        logoPos,
+        logoSize,
+        logoOpacity,
+        logoScope,
+        showHeader,
       }, stickers);
     }
     const page = createPage(spec, theme, style);
@@ -138,7 +162,7 @@ export default function App() {
         });
       });
     return [finishPage("sheet", getPaper(paperId).name, page, theme.paper)];
-  }, [mode, spec, theme, category, year, dated, title, owner, includeDaily, paperId, params, stickers, stock, texture, style]);
+  }, [mode, spec, theme, category, year, dated, title, owner, includeDaily, paperId, params, stickers, stock, texture, style, coverLayout, coverImage, subtitle, bandText, spineColor, tocCount, logoSrc, logoPos, logoSize, logoOpacity, logoScope, showHeader]);
 
   const current = pages[Math.min(pageIndex, pages.length - 1)] ?? pages[0];
 
@@ -492,6 +516,46 @@ export default function App() {
                   <Switch checked={includeDaily} onCheckedChange={setIncludeDaily} />
                 </div>
                 <p className="mt-2 text-xs leading-5 text-[#7a6d62]">日页会让整本变厚。先出月历和周计划也可以，需要时再打开。</p>
+                <p className="mt-3 text-xs text-[#7a6d62]">书封版式</p>
+                <div className="mt-1 grid grid-cols-2 gap-1">
+                  {([["illustration", "插画居中"], ["painting", "名画满版"], ["band", "腰封式"], ["minimal", "极简标题"]] as const).map(([id, name]) => (
+                    <button key={id} className={`rounded-lg border px-2 py-1 text-xs ${coverLayout === id ? "border-[#3a322c] bg-[#efe6d8]" : "border-[#e3d7c8]"}`} onClick={() => setCoverLayout(id)}>{name}</button>
+                  ))}
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <button className="rounded-lg border border-[#e3d7c8] p-1" onClick={() => setCoverImage("/covers/starry-night.jpg")}><img src="/covers/starry-night.jpg" alt="星月夜" className="h-12 w-full object-cover" /></button>
+                  <button className="rounded-lg border border-[#e3d7c8] p-1" onClick={() => setCoverImage("/covers/great-wave.jpg")}><img src="/covers/great-wave.jpg" alt="神奈川冲浪里" className="h-12 w-full object-cover" /></button>
+                </div>
+                <label className="mt-2 flex h-8 cursor-pointer items-center justify-center rounded-lg border border-dashed border-[#e3d7c8] text-xs">
+                  上传封面图
+                  <input type="file" accept="image/*" className="hidden" onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) setCoverImage(URL.createObjectURL(file));
+                  }} />
+                </label>
+                <Input className="mt-2" value={subtitle} onChange={(event) => setSubtitle(event.target.value)} placeholder="副标题" />
+                <Input className="mt-2" value={bandText} onChange={(event) => setBandText(event.target.value)} placeholder="腰封文字" />
+                <label className="mt-2 block text-xs">书脊色 <input type="color" value={spineColor} onChange={(event) => setSpineColor(event.target.value)} /></label>
+                <p className="mt-3 text-xs text-[#7a6d62]">目录条目</p>
+                <div className="mt-1 flex gap-1">
+                  {([10, 20, 30] as const).map((count) => (
+                    <button key={count} className={`rounded-full px-2 py-1 text-xs ${tocCount === count ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setTocCount(count)}>{count}</button>
+                  ))}
+                </div>
+                <p className="mt-3 text-xs text-[#7a6d62]">页标 Logo，点素材可设为 Logo</p>
+                <div className="mt-1 grid grid-cols-3 gap-1">
+                  {(["tl", "tc", "tr", "ml", "mc", "mr", "bl", "bc", "br"] as const).map((pos) => (
+                    <button key={pos} className={`rounded border px-1 py-1 text-[10px] ${logoPos === pos ? "border-[#3a322c] bg-[#efe6d8]" : "border-[#e3d7c8]"}`} onClick={() => setLogoPos(pos)}>{pos}</button>
+                  ))}
+                </div>
+                <Slider className="mt-2" min={0.04} max={0.18} step={0.01} value={[logoSize]} onValueChange={(value) => setLogoSize(Array.isArray(value) ? value[0] : value)} />
+                <Slider className="mt-2" min={0.2} max={1} step={0.05} value={[logoOpacity]} onValueChange={(value) => setLogoOpacity(Array.isArray(value) ? value[0] : value)} />
+                <div className="mt-2 flex gap-2">
+                  <Button size="sm" variant={logoScope === "inner" ? "default" : "outline"} onClick={() => setLogoScope("inner")}>只在内页</Button>
+                  <Button size="sm" variant={logoScope === "all" ? "default" : "outline"} onClick={() => setLogoScope("all")}>全本</Button>
+                </div>
+                <div className="mt-2 flex items-center justify-between text-sm"><span>页眉 Chapter / Date</span><Switch checked={showHeader} onCheckedChange={setShowHeader} /></div>
+                <p className="mt-2 text-xs leading-5 text-[#7a6d62]">封面名画为公版：《星月夜》与《神奈川冲浪里》。</p>
               </Field>
             )}
           </section>
@@ -675,7 +739,7 @@ export default function App() {
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {visibleStickers.map((item) => (
-                  <button key={item.id} className="rounded-xl border border-[#e3d7c8] bg-white p-2" onClick={() => addSticker(item)}>
+                  <button key={item.id} className="rounded-xl border border-[#e3d7c8] bg-white p-2" onClick={() => { addSticker(item); if (mode === "book") setLogoSrc(item.src); }}>
                     <img src={item.src} alt={item.name} className="h-12 w-full object-contain" />
                     <span className="mt-1 block text-xs">{item.name}</span>
                   </button>

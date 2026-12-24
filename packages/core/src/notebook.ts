@@ -53,12 +53,17 @@ export function buildNotebook(
   let index = 0;
   const cover = index++;
   const guide = index++;
-  const toc = index++;
+  const tocCount = options.tocCount ?? 20;
+  const tocPages = tocCount > 20 ? 2 : 1;
+  const toc = index;
+  index += tocPages;
+  const chapterMonth = index++;
   const yearPage = options.category === "calendar" ? index++ : -1;
   for (let month = 1; month <= 12; month += 1) {
     state.monthPage.set(month, index++);
   }
   const weeks = options.dated ? weeksOfYear(options.year, options.weekStartsOn) : [];
+  const chapterWeek = index++;
   if (options.dated) {
     weeks.forEach((week) => state.weekPage.set(week.index, index++));
     if (options.includeDaily) {
@@ -77,25 +82,28 @@ export function buildNotebook(
   const extraStart = index;
   const extras = extraPages(options.category);
   index += extras.length;
+  const chapterNote = index++;
   const stickerStart = index;
   index += 2;
   const noteStart = index;
 
   state.sections = [
     { id: "toc", label: "目录", page: toc },
-    { id: "month", label: "月", page: state.monthPage.get(1) ?? toc },
-    { id: "week", label: "周", page: state.weekPage.get(0) ?? toc },
+    { id: "month", label: "月", page: chapterMonth },
+    { id: "week", label: "周", page: chapterWeek },
     { id: "day", label: "日", page: state.dayPage.values().next().value ?? toc },
     { id: "extra", label: extras[0]?.label ?? "内页", page: extraStart },
     { id: "sticker", label: "贴纸", page: stickerStart },
-    { id: "note", label: "笔记", page: noteStart },
+    { id: "note", label: "笔记", page: chapterNote },
   ];
 
   drawCover(state, cover);
   drawGuide(state, guide, toc);
-  drawToc(state, toc, plan);
+  drawToc(state, toc, plan, tocPages, tocCount);
+  drawChapter(state, "01", "月历", "一年的月份从这里开始。", state.monthPage.get(1) ?? toc, "month");
   if (yearPage >= 0) drawYear(state, yearPage);
   for (let month = 1; month <= 12; month += 1) drawMonth(state, month, weeks);
+  drawChapter(state, "02", "周计划", "把一周拆成可以写下的格子。", state.weekPage.get(0) ?? toc, "week");
   if (options.dated) {
     weeks.forEach((week) => drawWeek(state, week.index, week.label, week.days.map((day) => day?.key ?? null)));
     if (options.includeDaily) {
@@ -114,13 +122,14 @@ export function buildNotebook(
     }
   }
   extras.forEach((extra, offset) => drawExtra(state, extraStart + offset, extra.title, extra.kind));
+  drawChapter(state, "03", "笔记", "横线、方格和点阵留在最后。", noteStart, "note");
   drawStickerPage(state, stickerStart, "贴纸页 · 一", stickers);
   drawStickerPage(state, stickerStart + 1, "贴纸页 · 二", []);
   drawNote(state, noteStart, "横线笔记", "lined");
   drawNote(state, noteStart + 1, "方格笔记", "grid");
   drawNote(state, noteStart + 2, "点阵笔记", "dot");
 
-  return state.pages.map((page) => withPaperTexture(page, stock, texture));
+  return state.pages.map((page, pageIndex) => stampNotebookPage(withPaperTexture(page, stock, texture), pageIndex, options, theme));
 }
 
 function planPages(options: NotebookOptions): string[] {
@@ -227,85 +236,34 @@ function chrome(state: BuildState, title: string, active: string) {
 }
 
 function drawCover(state: BuildState, _index: number) {
-  const page = createPage(state.spec, state.theme);
+  const page = createPage(state.spec, state.theme, state.options.style);
   const { theme, options } = state;
+  const layout = options.coverLayout ?? "illustration";
+  const title = options.title || CATEGORY_TITLE[options.category];
+  const image = options.coverImage || "/covers/starry-night.jpg";
   page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: theme.paper });
-  page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.mm(18), fill: theme.accent });
-  page.rect({ t: "rect", x: 0, y: page.height - page.mm(18), w: page.width, h: page.mm(18), fill: theme.accent });
-  page.rect({
-    t: "rect",
-    x: page.mm(16),
-    y: page.mm(36),
-    w: page.width - page.mm(32),
-    h: page.height - page.mm(72),
-    stroke: theme.accent,
-    sw: Math.max(1.4, page.mm(0.3)),
-  });
-  page.text({
-    t: "text",
-    x: page.width / 2,
-    y: page.height * 0.34,
-    text: "好纸",
-    size: page.mm(6),
-    color: theme.muted,
-    font: "serif",
-    align: "center",
-    tracking: page.mm(1.6),
-  });
-  page.text({
-    t: "text",
-    x: page.width / 2,
-    y: page.height * 0.42,
-    text: options.title || CATEGORY_TITLE[options.category],
-    size: page.mm(11),
-    color: theme.ink,
-    font: "serif",
-    weight: 700,
-    align: "center",
-    tracking: page.mm(0.8),
-  });
-  page.line({
-    t: "line",
-    x1: page.width / 2 - page.mm(16),
-    y1: page.height * 0.52,
-    x2: page.width / 2 + page.mm(16),
-    y2: page.height * 0.52,
-    color: theme.accent,
-    sw: Math.max(1.2, page.mm(0.28)),
-  });
-  page.text({
-    t: "text",
-    x: page.width / 2,
-    y: page.height * 0.56,
-    text: options.dated ? `${options.year}` : "自填年月",
-    size: page.mm(5),
-    color: theme.accent,
-    font: "sans",
-    align: "center",
-    tracking: page.mm(0.8),
-  });
-  page.text({
-    t: "text",
-    x: page.width / 2,
-    y: page.height * 0.68,
-    text: options.owner ? options.owner : "名字",
-    size: page.mm(4.6),
-    color: theme.ink,
-    font: "serif",
-    align: "center",
-    tracking: page.mm(0.6),
-  });
-  page.text({
-    t: "text",
-    x: page.width / 2,
-    y: page.height - page.mm(12),
-    text: state.spec.deviceName,
-    size: page.mm(3.2),
-    color: theme.paper,
-    font: "sans",
-    align: "center",
-  });
-  page.link({ x: page.mm(16), y: page.mm(36), w: page.width - page.mm(32), h: page.height - page.mm(72), targetPage: 2 });
+  page.rect({ t: "rect", x: 0, y: 0, w: page.mm(8), h: page.height, fill: options.spineColor || theme.accent });
+
+  if (layout === "painting") {
+    page.image({ t: "image", src: image, x: 0, y: 0, w: page.width, h: page.height, rotation: 0 });
+    page.rect({ t: "rect", x: 0, y: page.height * 0.62, w: page.width, h: page.height * 0.38, fill: theme.paper, opacity: 0.96 });
+  } else if (layout === "illustration") {
+    page.image({ t: "image", src: image, x: page.width * 0.18, y: page.height * 0.16, w: page.width * 0.64, h: page.height * 0.38, rotation: 0 });
+  } else if (layout === "band") {
+    page.rect({ t: "rect", x: 0, y: page.height * 0.42, w: page.width, h: page.mm(28), fill: theme.accent });
+  }
+
+  const titleY = layout === "painting" ? page.height * 0.68 : layout === "band" ? page.height * 0.44 : page.height * 0.58;
+  page.text({ t: "text", x: page.width / 2, y: titleY - page.mm(10), text: "好纸", size: page.mm(4), color: layout === "band" ? theme.paper : theme.muted, font: "serif", align: "center", tracking: page.mm(1.2) });
+  page.text({ t: "text", x: page.width / 2, y: titleY, text: title, size: page.mm(layout === "minimal" ? 12 : 10), color: layout === "band" ? theme.paper : theme.ink, font: "serif", weight: 700, align: "center", slot: "coverTitle" });
+  if (layout === "band") {
+    page.text({ t: "text", x: page.width / 2, y: page.height * 0.42 + page.mm(15), text: options.bandText || options.subtitle || "好纸 · 可书写的一年", size: page.mm(4.2), color: theme.paper, font: "sans", align: "center", slot: "coverBand" });
+    page.text({ t: "text", x: page.width / 2, y: page.height * 0.42 + page.mm(36), text: options.owner || "作者", size: page.mm(4), color: theme.ink, font: "serif", align: "center", slot: "coverAuthor" });
+  } else {
+    page.text({ t: "text", x: page.width / 2, y: titleY + page.mm(14), text: options.subtitle || (options.dated ? `${options.year}` : "自填年月"), size: page.mm(4.4), color: theme.ink, font: "sans", align: "center", slot: "coverSubtitle" });
+    page.text({ t: "text", x: page.width / 2, y: titleY + page.mm(24), text: options.owner || "作者", size: page.mm(4), color: theme.ink, font: "serif", align: "center", slot: "coverAuthor" });
+  }
+  page.link({ x: page.mm(16), y: page.mm(20), w: page.width - page.mm(32), h: page.height - page.mm(40), targetPage: 2 });
   push(state, finishPage("cover", "封面", page, theme.paper));
 }
 
@@ -344,27 +302,70 @@ function drawGuide(state: BuildState, _index: number, toc: number) {
   push(state, finishPage("guide", "使用说明", page, state.theme.paper));
 }
 
-function drawToc(state: BuildState, _index: number, _plan: string[]) {
-  const { page, contentRight } = chrome(state, "目录", "toc");
+function drawToc(state: BuildState, _index: number, _plan: string[], tocPages: number, tocCount: number) {
+  const rows = tocRows(state).slice(0, tocCount);
+  const perPage = Math.ceil(tocCount / tocPages);
+  for (let pageNo = 0; pageNo < tocPages; pageNo += 1) {
+    const slice = rows.slice(pageNo * perPage, pageNo * perPage + perPage);
+    const { page, contentRight } = chrome(state, pageNo === 0 ? "目录" : "目录 · 续", "toc");
+    const start = pageNo * perPage + 1;
+    const end = pageNo * perPage + slice.length;
+    page.text({ t: "text", x: contentRight, y: page.mm(9), text: `${String(start).padStart(2, "0")}–${String(end).padStart(2, "0")}`, size: page.mm(3.2), color: state.theme.muted, font: "sans", align: "right" });
+    slice.forEach((row, i) => {
+      const col = i % 2;
+      const rowIndex = Math.floor(i / 2);
+      const colW = (contentRight - page.mm(16)) / 2;
+      const x = page.mm(14) + col * colW;
+      const y = page.mm(24) + rowIndex * page.mm(tocCount > 20 ? 9 : 11);
+      page.rect({ t: "rect", x, y: y - page.mm(1), w: colW - page.mm(4), h: page.mm(8), fill: state.theme.accentSoft, r: page.mm(1) });
+      page.text({ t: "text", x: x + page.mm(2), y, text: `${String(pageNo * perPage + i + 1).padStart(2, "0")}  ${row.label}`, size: page.mm(3.3), color: state.theme.ink, font: "serif" });
+      page.link({ x, y: y - page.mm(1), w: colW - page.mm(4), h: page.mm(8), targetPage: row.page });
+    });
+    push(state, finishPage(`toc-${pageNo}`, "目录", page, state.theme.paper));
+  }
+}
+
+function tocRows(state: BuildState) {
   const rows = [
     { label: "使用说明", page: 1 },
-    { label: state.options.category === "calendar" ? "年度一览" : "十二月历", page: state.options.category === "calendar" ? 3 : (state.monthPage.get(1) ?? 3) },
+    { label: "月历章节", page: state.sections.find((s) => s.id === "month")?.page ?? 0 },
     ...Array.from({ length: 12 }, (_, i) => ({ label: `${i + 1} 月`, page: state.monthPage.get(i + 1) ?? 0 })),
     { label: "周计划", page: state.weekPage.get(0) ?? 0 },
+    ...Array.from(state.weekPage.entries()).slice(0, 8).map(([week, page]) => ({ label: `第 ${week + 1} 周`, page })),
     { label: "贴纸页", page: state.sections.find((s) => s.id === "sticker")?.page ?? 0 },
     { label: "笔记纸", page: state.sections.find((s) => s.id === "note")?.page ?? 0 },
   ];
-  rows.forEach((row, i) => {
-    const col = i < 9 ? 0 : 1;
-    const rowIndex = i < 9 ? i : i - 9;
-    const x = page.mm(14) + col * ((contentRight - page.mm(14)) / 2);
-    const y = page.mm(26) + rowIndex * page.mm(12);
-    const w = (contentRight - page.mm(18)) / 2;
-    page.text({ t: "text", x, y, text: row.label, size: page.mm(3.8), color: state.theme.ink, font: "serif", weight: 500 });
-    page.line({ t: "line", x1: x, y1: y + page.mm(6.2), x2: x + w, y2: y + page.mm(6.2), color: state.theme.line, sw: 1 });
-    page.link({ x, y: y - page.mm(1), w, h: page.mm(9), targetPage: row.page });
-  });
-  push(state, finishPage("toc", "目录", page, state.theme.paper));
+  while (rows.length < 30) rows.push({ label: `空白条目 ${rows.length + 1}`, page: 1 });
+  return rows;
+}
+
+function drawChapter(state: BuildState, no: string, title: string, blurb: string, target: number, active: string) {
+  const { page } = chrome(state, `Chapter ${no}`, active);
+  page.text({ t: "text", x: page.mm(16), y: page.height * 0.28, text: `CHAPTER ${no}`, size: page.mm(4), color: state.theme.accent, font: "sans", tracking: page.mm(0.8), slot: `chapter-${no}` });
+  page.text({ t: "text", x: page.mm(16), y: page.height * 0.34, text: title, size: page.mm(12), color: state.theme.ink, font: "serif", weight: 700, slot: `chapter-title-${no}` });
+  page.line({ t: "line", x1: page.mm(16), y1: page.height * 0.46, x2: page.width * 0.62, y2: page.height * 0.46, color: state.theme.line, sw: 1.2 });
+  page.text({ t: "text", x: page.mm(16), y: page.height * 0.49, text: blurb, size: page.mm(3.6), color: state.theme.muted, font: "sans" });
+  const image = state.options.coverImage || "/covers/great-wave.jpg";
+  page.image({ t: "image", src: image, x: page.mm(16), y: page.height * 0.56, w: page.width * 0.62, h: page.height * 0.28, rotation: 0 });
+  page.link({ x: page.mm(16), y: page.height * 0.56, w: page.width * 0.62, h: page.height * 0.28, targetPage: target });
+  push(state, finishPage(`chapter-${no}`, title, page, state.theme.paper));
+}
+
+function stampNotebookPage(page: PageModel, pageIndex: number, options: NotebookOptions, theme: Theme): PageModel {
+  const ops = [...page.ops];
+  if (options.showHeader && pageIndex > 0) {
+    ops.push({ t: "text", x: page.width * 0.08, y: page.height * 0.012, text: "Chapter", size: page.width * 0.011, color: theme.muted, font: "sans" });
+    ops.push({ t: "text", x: page.width * 0.62, y: page.height * 0.012, text: options.dated ? String(options.year) : "Date", size: page.width * 0.011, color: theme.muted, font: "sans" });
+  }
+  const scope = options.logoScope ?? "inner";
+  if (options.logoSrc && (scope === "all" || pageIndex > 0)) {
+    const size = page.width * (options.logoSize ?? 0.08);
+    const pos = options.logoPos ?? "br";
+    const x = pos.endsWith("l") ? page.width * 0.06 : pos.endsWith("r") ? page.width - size - page.width * 0.08 : (page.width - size) / 2;
+    const y = pos.startsWith("t") ? page.height * 0.05 : pos.startsWith("b") ? page.height - size - page.height * 0.05 : (page.height - size) / 2;
+    ops.push({ t: "image", src: options.logoSrc, x, y, w: size, h: size, rotation: 0, opacity: options.logoOpacity ?? 0.9 });
+  }
+  return { ...page, ops };
 }
 
 function drawYear(state: BuildState, _index: number) {

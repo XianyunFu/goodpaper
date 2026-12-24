@@ -106,7 +106,7 @@ export type DrawOp =
       align?: "left" | "center" | "right";
       tracking?: number;
     }
-  | { t: "image"; src: string; x: number; y: number; w: number; h: number; rotation: number };
+  | { t: "image"; src: string; x: number; y: number; w: number; h: number; rotation: number; opacity?: number };
 
 export interface PageModel {
   id: string;
@@ -166,4 +166,16 @@ export interface NotebookOptions {
   stock?: PaperStockId;
   texture?: number;
   style?: PageStyle;
+  coverLayout?: "illustration" | "painting" | "band" | "minimal";
+  coverImage?: string;
+  subtitle?: string;
+  bandText?: string;
+  spineColor?: string;
+  tocCount?: 10 | 20 | 30;
+  logoSrc?: string;
+  logoPos?: "tl" | "tc" | "tr" | "ml" | "mc" | "mr" | "bl" | "bc" | "br";
+  logoSize?: number;
+  logoOpacity?: number;
+  logoScope?: "inner" | "all";
+  showHeader?: boolean;
 }

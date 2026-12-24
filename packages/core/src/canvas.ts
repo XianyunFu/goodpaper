@@ -101,6 +101,7 @@ async function paintOp(
     ctx.save();
     ctx.translate(op.x + op.w / 2, op.y + op.h / 2);
     ctx.rotate((op.rotation * Math.PI) / 180);
+    if (op.opacity != null) ctx.globalAlpha = op.opacity;
     ctx.drawImage(image, -op.w / 2, -op.h / 2, op.w, op.h);
     ctx.restore();
   }

@@ -183,6 +183,7 @@ async function drawOp(
       width: X(op.w),
       height: X(op.h),
       rotate: degrees(-op.rotation),
+      opacity: op.opacity,
     });
   }
 }

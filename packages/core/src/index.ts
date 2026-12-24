@@ -10,7 +10,6 @@ export * from "./pdf";
 export * from "./filename";
 export * from "./stickers";
 export * from "./texture";
-export * from "./recommend";
 export * from "./shapes";
 export * from "./variants";
 export * from "./layouts";

@@ -43,7 +43,6 @@ export interface Theme {
 
 export type ParamValue = number | string | boolean;
 export type PaperStockId = "white" | "ivory" | "cream" | "kraft" | "watercolor" | "laid" | "recycled" | "dark";
-export type UseScene = "student" | "kaoyan" | "teacher" | "office" | "journal" | "drawing";
 export type LineStyle = "solid" | "dashed" | "dotted";
 export type DotShape = "circle" | "cross" | "square";
 

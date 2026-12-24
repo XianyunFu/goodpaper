@@ -6,7 +6,6 @@ import {
   PAPER_STOCKS,
   SHAPE_LIBRARY,
   THEMES,
-  USE_SCENES,
   buildNotebook,
   createPage,
   drawLayout,
@@ -20,10 +19,10 @@ import {
   getStock,
   getTheme,
   indexCells,
+  layoutGuides,
   pageSpec,
   pageToPngBlob,
   paintPage,
-  recommendParams,
   themeForStock,
   type Orientation,
   type PaperStockId,
@@ -33,7 +32,6 @@ import {
   type StickerPlacement,
   type TextBox,
   type Theme,
-  type UseScene,
 } from "@goodpaper/core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -88,7 +86,6 @@ export default function App() {
   const [customTheme, setCustomTheme] = useState<Theme | null>(null);
   const [layoutId, setLayoutId] = useState("grid-full");
   const [params, setParams] = useState<Record<string, ParamValue>>({ ...LAYOUT_DEFAULTS, splitRatio: 0.5 });
-  const [scene, setScene] = useState<UseScene>("journal");
   const [stock, setStock] = useState<PaperStockId>("cream");
   const [texture, setTexture] = useState(0.4);
   const [textBoxes, setTextBoxes] = useState<TextBox[]>([]);
@@ -117,11 +114,13 @@ export default function App() {
   const [selected, setSelected] = useState<string | null>(null);
   const [library, setLibrary] = useState<StickerItem[]>([]);
   const [status, setStatus] = useState("");
+  const [hover, setHover] = useState<"split" | "summary" | "move" | "scale" | "rotate" | null>(null);
+  const [dragHint, setDragHint] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<SavedConfig[]>(() => readSaved());
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: string; kind: "move" | "scale" | "rotate" | "split" | "summary"; dx: number; dy: number } | null>(null);
+  const drag = useRef<{ id: string; kind: "move" | "scale" | "rotate" | "split" | "summary"; dx: number; dy: number; corner?: "nw" | "ne" | "sw" | "se" } | null>(null);
 
   const theme = themeForStock(customTheme ?? getTheme(themeId), stock);
   const spec = useMemo(() => pageSpec(deviceId, orientation), [deviceId, orientation]);
@@ -211,24 +210,46 @@ export default function App() {
         ...FONT_MAP,
         ...Object.fromEntries(fontChoices.filter((font) => font.id.startsWith("user-")).map((font) => [font.id, `"${font.id}"`])),
       }, loadImage);
-      const box = textBoxes.find((item) => item.id === selected);
-      if (box && mode === "sheet" && !picking) {
+      if (mode === "sheet" && !picking) {
+        const guides = layoutGuides(spec.widthPx, spec.heightPx, layoutId, params, (mm) => (mm / 25.4) * spec.dpi);
         ctx.save();
-        ctx.strokeStyle = theme.accent;
-        ctx.lineWidth = 3;
-        ctx.strokeRect(box.x, box.y, box.w, box.h);
-        ctx.fillStyle = theme.accent;
-        ctx.fillRect(box.x + box.w - 10, box.y + box.h - 10, 16, 16);
-        ctx.beginPath();
-        ctx.arc(box.x + box.w / 2, box.y - 18, 8, 0, Math.PI * 2);
-        ctx.fill();
+        if (guides.splitX != null && (hover === "split" || drag.current?.kind === "split")) {
+          const y2 = guides.summaryY ?? guides.box.y + guides.box.h;
+          const mid = (guides.box.y + y2) / 2;
+          ctx.strokeStyle = theme.accent;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(guides.splitX, guides.box.y);
+          ctx.lineTo(guides.splitX, y2);
+          ctx.stroke();
+          drawSplitHandle(ctx, guides.splitX, mid, "ew", theme.accent);
+        }
+        if (guides.summaryY != null && (hover === "summary" || drag.current?.kind === "summary")) {
+          const mid = guides.box.x + guides.box.w / 2;
+          ctx.strokeStyle = theme.accent;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(guides.box.x, guides.summaryY);
+          ctx.lineTo(guides.box.x + guides.box.w, guides.summaryY);
+          ctx.stroke();
+          drawSplitHandle(ctx, mid, guides.summaryY, "ns", theme.accent);
+        }
+        const object = selectedBox ?? selectedShape ?? selectedSticker;
+        if (object) drawHandles(ctx, object, theme.accent);
+        if (dragHint) {
+          ctx.fillStyle = "rgba(58,50,44,0.88)";
+          ctx.fillRect(guides.box.x, guides.box.y - 36, 168, 28);
+          ctx.fillStyle = "#fbf7f1";
+          ctx.font = "22px sans-serif";
+          ctx.fillText(dragHint, guides.box.x + 10, guides.box.y - 16);
+        }
         ctx.restore();
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [current, selected, textBoxes, theme.accent, fontChoices, mode, picking]);
+  }, [current, selected, selectedBox, selectedShape, selectedSticker, textBoxes, theme.accent, fontChoices, mode, picking, hover, dragHint, layoutId, params, spec]);
 
   function chooseLayout(id: string) {
     const next = getLayout(id);
@@ -328,42 +349,31 @@ export default function App() {
       addTextBox(point.x, point.y);
       return;
     }
-    if (layout.split !== "full") {
-      const margin = (Number(params.marginMm ?? 12) / 25.4) * spec.dpi;
-      const boxX = margin;
-      const boxW = spec.widthPx - margin * 2;
-      const boxY = margin;
-      const boxH = spec.heightPx - margin * 2;
-      const ratio = Number(params.splitRatio ?? 0.32);
-      const splitX = layout.split === "right" || layout.split === "mirror" ? boxX + boxW * (1 - ratio) : boxX + boxW * ratio;
-      if (Math.abs(point.x - splitX) < 18) {
-        drag.current = { id: "split", kind: "split", dx: 0, dy: 0 };
-        event.currentTarget.setPointerCapture(event.pointerId);
-        return;
-      }
-      if (layout.split === "cornell" || layout.split === "mirror") {
-        const summaryY = boxY + boxH * (1 - Number(params.summaryRatio ?? 0.18));
-        if (Math.abs(point.y - summaryY) < 18) {
-          drag.current = { id: "summary", kind: "summary", dx: 0, dy: 0 };
-          event.currentTarget.setPointerCapture(event.pointerId);
-          return;
-        }
-      }
-    }
-    const box = [...textBoxes].reverse().find((item) => point.x >= item.x && point.x <= item.x + item.w && point.y >= item.y && point.y <= item.y + item.h);
-    if (box) {
-      setSelected(box.id);
-      if (Math.hypot(point.x - (box.x + box.w / 2), point.y - (box.y - 18)) < 16) {
-        drag.current = { id: box.id, kind: "rotate", dx: 0, dy: 0 };
-      } else if (point.x > box.x + box.w - 18 && point.y > box.y + box.h - 18) {
-        drag.current = { id: box.id, kind: "scale", dx: 0, dy: 0 };
-      } else {
-        drag.current = { id: box.id, kind: "move", dx: point.x - box.x, dy: point.y - box.y };
-      }
+    const guides = layoutGuides(spec.widthPx, spec.heightPx, layoutId, params, (mm) => (mm / 25.4) * spec.dpi);
+    const slop = Math.max(36, spec.widthPx * 0.018);
+    if (guides.splitX != null && Math.abs(point.x - guides.splitX) < slop && point.y > guides.box.y && point.y < (guides.summaryY ?? guides.box.y + guides.box.h)) {
+      drag.current = { id: "split", kind: "split", dx: 0, dy: 0 };
+      setDragHint(`分栏 ${Math.round(guides.ratio * 100)}%`);
       event.currentTarget.setPointerCapture(event.pointerId);
       return;
     }
-    const hit = [...stickers, ...shapes].reverse().find((item) => point.x >= item.x && point.x <= item.x + item.w && point.y >= item.y && point.y <= item.y + item.h);
+    if (guides.summaryY != null && Math.abs(point.y - guides.summaryY) < slop && point.x > guides.box.x && point.x < guides.box.x + guides.box.w) {
+      drag.current = { id: "summary", kind: "summary", dx: 0, dy: 0 };
+      setDragHint(`总结栏 ${Math.round(guides.summary * 100)}%`);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    const objects = [...textBoxes, ...shapes, ...stickers].sort((a, b) => b.z - a.z);
+    const selectedObject = objects.find((item) => item.id === selected);
+    if (selectedObject) {
+      const handle = hitHandle(point, selectedObject);
+      if (handle) {
+        drag.current = { id: selectedObject.id, kind: handle.kind, dx: 0, dy: 0, corner: handle.corner };
+        event.currentTarget.setPointerCapture(event.pointerId);
+        return;
+      }
+    }
+    const hit = objects.find((item) => point.x >= item.x && point.x <= item.x + item.w && point.y >= item.y && point.y <= item.y + item.h);
     if (!hit) {
       setSelected(null);
       setEditingBox(null);
@@ -375,33 +385,97 @@ export default function App() {
   }
 
   function onPointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
-    if (!drag.current) return;
     const point = pointerPos(event);
+    if (!drag.current) {
+      updateHover(event.currentTarget, point);
+      return;
+    }
     if (drag.current.kind === "split") {
       const margin = (Number(params.marginMm ?? 12) / 25.4) * spec.dpi;
       const boxW = spec.widthPx - margin * 2;
       const raw = layout.split === "right" || layout.split === "mirror" ? (spec.widthPx - margin - point.x) / boxW : (point.x - margin) / boxW;
-      setParams({ ...params, splitRatio: Math.min(0.62, Math.max(0.18, raw)) });
+      const splitRatio = Math.min(0.62, Math.max(0.18, raw));
+      setParams({ ...params, splitRatio });
+      setDragHint(`分栏 ${Math.round(splitRatio * 100)}%`);
       return;
     }
     if (drag.current.kind === "summary") {
       const margin = (Number(params.marginMm ?? 12) / 25.4) * spec.dpi;
       const boxH = spec.heightPx - margin * 2;
-      setParams({ ...params, summaryRatio: Math.min(0.32, Math.max(0.1, (spec.heightPx - margin - point.y) / boxH)) });
+      const summaryRatio = Math.min(0.32, Math.max(0.1, (spec.heightPx - margin - point.y) / boxH));
+      setParams({ ...params, summaryRatio });
+      setDragHint(`总结栏 ${Math.round(summaryRatio * 100)}%`);
       return;
     }
-    const { id, kind, dx, dy } = drag.current;
+    const { id, kind, dx, dy, corner } = drag.current;
+    const resize = (item: { x: number; y: number; w: number; h: number }) => {
+      if (corner === "se") return { ...item, w: Math.max(40, point.x - item.x), h: Math.max(24, point.y - item.y) };
+      if (corner === "sw") return { ...item, x: Math.min(point.x, item.x + item.w - 40), w: Math.max(40, item.x + item.w - point.x), h: Math.max(24, point.y - item.y) };
+      if (corner === "ne") return { ...item, y: Math.min(point.y, item.y + item.h - 24), w: Math.max(40, point.x - item.x), h: Math.max(24, item.y + item.h - point.y) };
+      return { ...item, x: Math.min(point.x, item.x + item.w - 40), y: Math.min(point.y, item.y + item.h - 24), w: Math.max(40, item.x + item.w - point.x), h: Math.max(24, item.y + item.h - point.y) };
+    };
     if (textBoxes.some((item) => item.id === id)) {
       setTextBoxes((list) => list.map((item) => {
         if (item.id !== id) return item;
-        if (kind === "scale") return { ...item, w: Math.max(40, point.x - item.x), h: Math.max(24, point.y - item.y) };
+        if (kind === "scale") return { ...item, ...resize(item) };
         if (kind === "rotate") return { ...item, rotation: Math.round((Math.atan2(point.y - (item.y + item.h / 2), point.x - (item.x + item.w / 2)) * 180) / Math.PI) };
         return { ...item, x: point.x - dx, y: point.y - dy };
       }));
       return;
     }
-    setStickers((list) => list.map((item) => (item.id === id ? { ...item, x: point.x - dx, y: point.y - dy } : item)));
-    setShapes((list) => list.map((item) => (item.id === id ? { ...item, x: point.x - dx, y: point.y - dy } : item)));
+    setStickers((list) => list.map((item) => {
+      if (item.id !== id) return item;
+      if (kind === "scale") return { ...item, ...resize(item) };
+      if (kind === "rotate") return { ...item, rotation: Math.round((Math.atan2(point.y - (item.y + item.h / 2), point.x - (item.x + item.w / 2)) * 180) / Math.PI) };
+      return { ...item, x: point.x - dx, y: point.y - dy };
+    }));
+    setShapes((list) => list.map((item) => {
+      if (item.id !== id) return item;
+      if (kind === "scale") return { ...item, ...resize(item) };
+      if (kind === "rotate") return { ...item, rotation: Math.round((Math.atan2(point.y - (item.y + item.h / 2), point.x - (item.x + item.w / 2)) * 180) / Math.PI) };
+      return { ...item, x: point.x - dx, y: point.y - dy };
+    }));
+  }
+
+  function updateHover(canvas: HTMLCanvasElement, point: { x: number; y: number }) {
+    if (mode !== "sheet" || picking) {
+      canvas.style.cursor = "default";
+      setHover(null);
+      return;
+    }
+    const guides = layoutGuides(spec.widthPx, spec.heightPx, layoutId, params, (mm) => (mm / 25.4) * spec.dpi);
+    const slop = Math.max(36, spec.widthPx * 0.018);
+    if (guides.splitX != null && Math.abs(point.x - guides.splitX) < slop && point.y > guides.box.y && point.y < (guides.summaryY ?? guides.box.y + guides.box.h)) {
+      canvas.style.cursor = "ew-resize";
+      setHover("split");
+      return;
+    }
+    if (guides.summaryY != null && Math.abs(point.y - guides.summaryY) < slop && point.x > guides.box.x && point.x < guides.box.x + guides.box.w) {
+      canvas.style.cursor = "ns-resize";
+      setHover("summary");
+      return;
+    }
+    const object = [selectedBox, selectedShape, selectedSticker].find(Boolean);
+    if (object) {
+      const handle = hitHandle(point, object);
+      if (handle?.kind === "rotate") {
+        canvas.style.cursor = "grab";
+        setHover("rotate");
+        return;
+      }
+      if (handle?.kind === "scale") {
+        canvas.style.cursor = handle.corner === "nw" || handle.corner === "se" ? "nwse-resize" : "nesw-resize";
+        setHover("scale");
+        return;
+      }
+      if (point.x >= object.x && point.x <= object.x + object.w && point.y >= object.y && point.y <= object.y + object.h) {
+        canvas.style.cursor = "move";
+        setHover("move");
+        return;
+      }
+    }
+    canvas.style.cursor = tool === "text" ? "crosshair" : "default";
+    setHover(null);
   }
 
   async function exportCurrent(kind: "pdf" | "png") {
@@ -522,6 +596,16 @@ export default function App() {
           </nav>
 
           <aside className="panel">
+            <Field label="设备">
+              <select className="field" value={deviceId} onChange={(event) => setDeviceId(event.target.value)}>
+                {DEVICES.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+              <div className="mt-2 flex gap-2">
+                <Button size="sm" variant={orientation === "portrait" ? "default" : "outline"} onClick={() => setOrientation("portrait")}>竖屏</Button>
+                <Button size="sm" variant={orientation === "landscape" ? "default" : "outline"} onClick={() => setOrientation("landscape")}>横屏</Button>
+              </div>
+              <p className="mt-2 text-xs text-[#7a6d62]">{spec.widthPx} × {spec.heightPx} px</p>
+            </Field>
             {nav === "paper" && (
               <>
                 <p className="panel-title">纸型索引</p>
@@ -529,31 +613,17 @@ export default function App() {
                 <div className="thumb-grid">
                   {LAYOUTS.map((item) => (
                     <button key={item.id} className={layoutId === item.id && !picking ? "thumb active" : "thumb"} onClick={() => { setMode("sheet"); chooseLayout(item.id); }}>
-                      <LayoutThumb layoutId={item.id} params={params} theme={theme} stock={stock} />
+                      <LayoutThumb layoutId={item.id} theme={theme} stock={stock} />
                       <span>{item.name}</span>
                     </button>
                   ))}
                 </div>
-                <Field label="设备">
-                  <select className="field" value={deviceId} onChange={(event) => setDeviceId(event.target.value)}>
-                    {DEVICES.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                  </select>
-                </Field>
-                <Field label="主题">
-                  <div className="grid grid-cols-1 gap-2">
-                    {THEMES.map((item) => (
-                      <button key={item.id} onClick={() => { setThemeId(item.id); setCustomTheme(null); }} className={`rounded-xl border px-3 py-2 text-left text-sm ${theme.id === item.id ? "border-[#3a322c]" : "border-[#e3d7c8]"}`}>{item.name}</button>
-                    ))}
+                <Field label="素材 / 形状 / 文本">
+                  <div className="grid grid-cols-3 gap-1">
+                    <Button size="sm" variant="outline" onClick={() => setNav("assets")}>素材</Button>
+                    <Button size="sm" variant="outline" onClick={() => setNav("shapes")}>形状</Button>
+                    <Button size="sm" variant="outline" onClick={() => { setNav("text"); setTool("text"); }}>文本</Button>
                   </div>
-                  <label className="mt-2 inline-flex h-8 cursor-pointer items-center rounded-lg border px-2 text-xs">
-                    导入主题
-                    <input type="file" accept="application/json" className="hidden" onChange={async (event) => {
-                      const file = event.target.files?.[0];
-                      if (!file) return;
-                      const { importTheme } = await import("@goodpaper/core");
-                      setCustomTheme(importTheme(await file.text()));
-                    }} />
-                  </label>
                 </Field>
               </>
             )}
@@ -654,7 +724,7 @@ export default function App() {
                 className="paper-shadow"
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
-                onPointerUp={() => { drag.current = null; }}
+                onPointerUp={() => { drag.current = null; setDragHint(""); }}
                 onDoubleClick={(event) => {
                   if (mode !== "sheet" || picking) return;
                   const point = pointerPos(event);
@@ -726,43 +796,69 @@ export default function App() {
               </Field>
             ) : (
               <>
-                <Field label="纸面参数">
-                  <p className="mb-2 text-xs text-[#7a6d62]">使用场景</p>
-                  <div className="mb-3 flex flex-wrap gap-1">
-                    {USE_SCENES.map((item) => (
-                      <button key={item.id} onClick={() => setScene(item.id)} className={`rounded-full px-2 py-1 text-xs ${scene === item.id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`}>{item.name}</button>
-                    ))}
-                  </div>
-                  <Button size="sm" onClick={() => {
-                    const device = DEVICES.find((item) => item.id === deviceId) ?? { family: "paper" as const, kaleido: false };
-                    const next = recommendParams(device, scene, layout.ruling === "blank" ? "lined" : layout.ruling, stock);
-                    setParams({ ...params, ...next });
-                    if (typeof next.texture === "number") setTexture(next.texture);
-                  }}>推荐参数</Button>
-                  <div className="mt-3 grid grid-cols-2 gap-2">
+                <Field label="纸张类型">
+                  <div className="grid grid-cols-2 gap-2">
                     {PAPER_STOCKS.map((item) => (
                       <button key={item.id} onClick={() => setStock(item.id)} className={`rounded-xl border px-2 py-2 text-left text-xs ${stock === item.id ? "border-[#3a322c] bg-[#efe6d8]" : ""}`}>{item.name}</button>
                     ))}
                   </div>
-                  <label className="mt-3 block text-xs">纹理 {texture.toFixed(2)}</label>
+                  <label className="mt-3 block text-xs">纹理强度 {texture.toFixed(2)}</label>
                   <Slider min={0} max={1} step={0.05} value={[texture]} onValueChange={(value) => setTexture(Array.isArray(value) ? value[0] : value)} />
-                  <label className="mt-3 block text-xs">间距 {Number(params.spacingMm)} mm</label>
+                </Field>
+                <Field label="纸面布局">
+                  <label className="block text-xs">间距 {Number(params.spacingMm)} mm</label>
                   <Slider min={4} max={14} step={0.5} value={[Number(params.spacingMm)]} onValueChange={(value) => setParams({ ...params, spacingMm: Array.isArray(value) ? value[0] : value })} />
                   <label className="mt-3 block text-xs">边距 {Number(params.marginMm)} mm</label>
                   <Slider min={6} max={22} step={0.5} value={[Number(params.marginMm)]} onValueChange={(value) => setParams({ ...params, marginMm: Array.isArray(value) ? value[0] : value })} />
                   {layout.split !== "full" && (
                     <>
-                      <label className="mt-3 block text-xs">分栏比例 {Math.round(Number(params.splitRatio) * 100)}%</label>
-                      <Slider min={0.18} max={0.62} step={0.01} value={[Number(params.splitRatio)]} onValueChange={(value) => setParams({ ...params, splitRatio: Array.isArray(value) ? value[0] : value })} />
+                      <label className="mt-3 block text-xs">分栏比例 {Math.round(Number(params.splitRatio ?? (layout.split === "half" ? 0.5 : 0.32)) * 100)}%</label>
+                      <Slider min={0.18} max={0.62} step={0.01} value={[Number(params.splitRatio ?? (layout.split === "half" ? 0.5 : 0.32))]} onValueChange={(value) => setParams({ ...params, splitRatio: Array.isArray(value) ? value[0] : value })} />
                     </>
                   )}
                   {(layout.split === "cornell" || layout.split === "mirror") && (
                     <>
-                      <label className="mt-3 block text-xs">总结栏 {Math.round(Number(params.summaryRatio) * 100)}%</label>
+                      <label className="mt-3 block text-xs">总结栏比例 {Math.round(Number(params.summaryRatio) * 100)}%</label>
                       <Slider min={0.1} max={0.32} step={0.01} value={[Number(params.summaryRatio)]} onValueChange={(value) => setParams({ ...params, summaryRatio: Array.isArray(value) ? value[0] : value })} />
                     </>
                   )}
-                  <p className="mt-3 text-xs text-[#7a6d62]">分栏线可以直接在纸上拖动。</p>
+                  <label className="mt-3 block text-xs">线色 <input type="color" value={String(params.lineColor || theme.line)} onChange={(event) => setParams({ ...params, lineColor: event.target.value })} /></label>
+                  <label className="mt-3 block text-xs">线宽 {Number(params.lineWidth).toFixed(1)}</label>
+                  <Slider min={0.6} max={3} step={0.1} value={[Number(params.lineWidth)]} onValueChange={(value) => setParams({ ...params, lineWidth: Array.isArray(value) ? value[0] : value })} />
+                  <p className="mt-3 text-xs text-[#7a6d62]">线型</p>
+                  <div className="flex gap-1">
+                    {([["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"]] as const).map(([id, name]) => (
+                      <button key={id} className={`rounded-full px-2 py-1 text-xs ${String(params.lineStyle || "solid") === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setParams({ ...params, lineStyle: id })}>{name}</button>
+                    ))}
+                  </div>
+                  <label className="mt-3 block text-xs">透明度 {Number(params.lineOpacity).toFixed(2)}</label>
+                  <Slider min={0.2} max={1} step={0.05} value={[Number(params.lineOpacity)]} onValueChange={(value) => setParams({ ...params, lineOpacity: Array.isArray(value) ? value[0] : value })} />
+                  <p className="mt-3 text-xs text-[#7a6d62]">点形</p>
+                  <div className="flex gap-1">
+                    {([["circle", "圆点"], ["cross", "十字"], ["square", "小方块"]] as const).map(([id, name]) => (
+                      <button key={id} className={`rounded-full px-2 py-1 text-xs ${String(params.dotShape || "circle") === id ? "bg-[#3a322c] text-white" : "bg-[#efe6d8]"}`} onClick={() => setParams({ ...params, dotShape: id })}>{name}</button>
+                    ))}
+                  </div>
+                  <Button className="mt-3" size="sm" variant="outline" onClick={() => { setParams({ ...LAYOUT_DEFAULTS, splitRatio: layout.split === "half" ? 0.5 : 0.32 }); setTexture(0.4); }}>恢复默认</Button>
+                </Field>
+                <Field label="主题">
+                  <div className="grid grid-cols-1 gap-2">
+                    {THEMES.map((item) => (
+                      <button key={item.id} onClick={() => { setThemeId(item.id); setCustomTheme(null); }} className={`rounded-xl border px-3 py-2 text-left text-sm ${theme.id === item.id ? "border-[#3a322c]" : "border-[#e3d7c8]"}`}>{item.name}</button>
+                    ))}
+                  </div>
+                  <div className="mt-2 flex gap-2">
+                    <Button size="sm" variant="outline" onClick={() => downloadBlob(new Blob([JSON.stringify(theme, null, 2)], { type: "application/json" }), `好纸-主题-${theme.name}.json`)}>导出主题</Button>
+                    <label className="inline-flex h-7 cursor-pointer items-center rounded-lg border border-[#e3d7c8] px-2 text-xs">
+                      导入主题
+                      <input type="file" accept="application/json" className="hidden" onChange={async (event) => {
+                        const file = event.target.files?.[0];
+                        if (!file) return;
+                        const { importTheme } = await import("@goodpaper/core");
+                        setCustomTheme(importTheme(await file.text()));
+                      }} />
+                    </label>
+                  </div>
                 </Field>
                 <Button variant="secondary" onClick={saveCurrent}>收藏这套</Button>
               </>
@@ -774,40 +870,101 @@ export default function App() {
   );
 }
 
-function LayoutThumb({ layoutId, params, theme, stock }: { layoutId: string; params: Record<string, ParamValue>; theme: Theme; stock: PaperStockId }) {
+function LayoutThumb({ layoutId, theme, stock }: { layoutId: string; theme: Theme; stock: PaperStockId }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
     const page = createPage({ widthPx: 180, heightPx: 240, dpi: 72, orientation: "portrait", deviceId: "thumb", deviceName: "thumb", kaleido: false }, theme);
     page.rect({ t: "rect", x: 0, y: 0, w: 180, h: 240, fill: getStock(stock).color });
-    drawLayoutInBox(page, layoutId, { x: 8, y: 8, w: 164, h: 224 }, { ...params, lineColor: theme.muted });
+    drawLayoutInBox(page, layoutId, { x: 8, y: 8, w: 164, h: 224 });
     const model = finishPage(layoutId, layoutId, page, theme.paper);
     canvas.width = 180;
     canvas.height = 240;
     const ctx = canvas.getContext("2d");
     if (ctx) void paintPage(ctx, model);
-  }, [layoutId, params, theme, stock]);
+  }, [layoutId, theme, stock]);
   return <canvas ref={ref} className="thumb-canvas" />;
 }
 
-function buildIndexPage(spec: ReturnType<typeof pageSpec>, theme: Theme, stock: PaperStockId, texture: number, params: Record<string, ParamValue>) {
+function buildIndexPage(spec: ReturnType<typeof pageSpec>, theme: Theme, stock: PaperStockId, texture: number, _params: Record<string, ParamValue>) {
   const page = createPage(spec, theme);
   page.rect({ t: "rect", x: 0, y: 0, w: page.width, h: page.height, fill: getStock(stock).color });
   page.ops.push({ t: "texture", kind: stock, intensity: texture, seed: 17 });
-  page.text({ t: "text", x: page.mm(14), y: page.mm(14), text: "纸型索引 / 24 款版式", size: page.mm(4.4), color: theme.ink, font: "sans", weight: 600 });
-  for (const cell of indexCells(page.width, page.height, page.mm)) drawLayoutInBox(page, cell.id, cell, { ...params, lineColor: theme.muted });
-  const labels = ["01-30", "31-60", "61-90", "91-120", "纸型"];
-  const gap = page.mm(2);
-  const left = page.mm(12);
-  const width = (page.width - left * 2 - gap * 4) / 5;
-  const y = page.height - page.mm(16);
-  labels.forEach((label, index) => {
-    const x = left + index * (width + gap);
-    page.rect({ t: "rect", x, y, w: width, h: page.mm(8), fill: index === 4 ? "#D7E4F2" : "#F4F7FB", r: page.mm(1.4) });
-    page.text({ t: "text", x: x + width / 2, y: y + page.mm(1.8), text: label, size: page.mm(2.8), color: "#6E8194", font: "sans", align: "center" });
-  });
+  for (const cell of indexCells(page.width, page.height, page.mm, 12)) drawLayoutInBox(page, cell.id, cell);
   return finishPage("index", "纸型索引", page, theme.paper);
+}
+
+function hitHandle(point: { x: number; y: number }, box: { x: number; y: number; w: number; h: number }) {
+  if (Math.hypot(point.x - (box.x + box.w / 2), point.y - (box.y - 18)) < 14) return { kind: "rotate" as const };
+  const corners = [
+    { corner: "nw" as const, x: box.x, y: box.y },
+    { corner: "ne" as const, x: box.x + box.w, y: box.y },
+    { corner: "sw" as const, x: box.x, y: box.y + box.h },
+    { corner: "se" as const, x: box.x + box.w, y: box.y + box.h },
+  ];
+  const hit = corners.find((corner) => Math.hypot(point.x - corner.x, point.y - corner.y) < 16);
+  return hit ? { kind: "scale" as const, corner: hit.corner } : null;
+}
+
+function drawSplitHandle(ctx: CanvasRenderingContext2D, x: number, y: number, axis: "ew" | "ns", color: string) {
+  ctx.save();
+  ctx.fillStyle = "#fffdf8";
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  if (axis === "ew") {
+    ctx.beginPath();
+    ctx.roundRect(x - 9, y - 22, 18, 44, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - 28, y);
+    ctx.lineTo(x - 16, y - 8);
+    ctx.moveTo(x - 28, y);
+    ctx.lineTo(x - 16, y + 8);
+    ctx.moveTo(x + 28, y);
+    ctx.lineTo(x + 16, y - 8);
+    ctx.moveTo(x + 28, y);
+    ctx.lineTo(x + 16, y + 8);
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.roundRect(x - 22, y - 9, 44, 18, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x, y - 28);
+    ctx.lineTo(x - 8, y - 16);
+    ctx.moveTo(x, y - 28);
+    ctx.lineTo(x + 8, y - 16);
+    ctx.moveTo(x, y + 28);
+    ctx.lineTo(x - 8, y + 16);
+    ctx.moveTo(x, y + 28);
+    ctx.lineTo(x + 8, y + 16);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawHandles(ctx: CanvasRenderingContext2D, box: { x: number; y: number; w: number; h: number }, color: string) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(box.x, box.y, box.w, box.h);
+  ctx.fillStyle = "#fffdf8";
+  [[box.x, box.y], [box.x + box.w, box.y], [box.x, box.y + box.h], [box.x + box.w, box.y + box.h]].forEach(([x, y]) => {
+    ctx.fillRect(x - 6, y - 6, 12, 12);
+    ctx.strokeRect(x - 6, y - 6, 12, 12);
+  });
+  ctx.beginPath();
+  ctx.moveTo(box.x + box.w / 2, box.y);
+  ctx.lineTo(box.x + box.w / 2, box.y - 18);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(box.x + box.w / 2, box.y - 18, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
 }
 
 function presetTitle(name: string, width: number, height: number): TextBox {

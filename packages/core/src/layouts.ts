@@ -26,14 +26,39 @@ export interface LayoutSpec {
   name: string;
 }
 
-export const LAYOUTS: LayoutSpec[] = SPLITS.flatMap((split) =>
-  RULINGS.map((ruling) => ({
-    id: `${ruling.id}-${split.id}`,
-    ruling: ruling.id,
-    split: split.id,
-    name: `${ruling.name} · ${split.name}`,
-  })),
-);
+const INDEX_ORDER: { ruling: Ruling; split: Split; name: string }[] = [
+  { ruling: "grid", split: "full", name: "方格全幅" },
+  { ruling: "lined", split: "full", name: "横线全幅" },
+  { ruling: "dot", split: "full", name: "点阵全幅" },
+  { ruling: "blank", split: "full", name: "空白全幅" },
+  { ruling: "grid", split: "half", name: "方格左右对半" },
+  { ruling: "lined", split: "half", name: "横线左右对半" },
+  { ruling: "dot", split: "half", name: "点阵左右对半" },
+  { ruling: "blank", split: "half", name: "空白左右对半" },
+  { ruling: "grid", split: "left", name: "左窄栏+方格" },
+  { ruling: "grid", split: "cornell", name: "康奈尔方格" },
+  { ruling: "lined", split: "left", name: "左窄栏+横线" },
+  { ruling: "lined", split: "cornell", name: "康奈尔横线" },
+  { ruling: "dot", split: "left", name: "左窄栏+点阵" },
+  { ruling: "dot", split: "cornell", name: "康奈尔点阵" },
+  { ruling: "blank", split: "left", name: "左窄栏+空白" },
+  { ruling: "blank", split: "cornell", name: "康奈尔空白" },
+  { ruling: "grid", split: "right", name: "方格+右窄栏" },
+  { ruling: "grid", split: "mirror", name: "镜像康奈尔方格" },
+  { ruling: "lined", split: "right", name: "横线+右窄栏" },
+  { ruling: "lined", split: "mirror", name: "镜像康奈尔横线" },
+  { ruling: "dot", split: "right", name: "点阵+右窄栏" },
+  { ruling: "dot", split: "mirror", name: "镜像康奈尔点阵" },
+  { ruling: "blank", split: "right", name: "空白+右窄栏" },
+  { ruling: "blank", split: "mirror", name: "镜像康奈尔空白" },
+];
+
+export const LAYOUTS: LayoutSpec[] = INDEX_ORDER.map((item) => ({
+  id: `${item.ruling}-${item.split}`,
+  ruling: item.ruling,
+  split: item.split,
+  name: item.name,
+}));
 
 export function getLayout(id: string): LayoutSpec {
   return LAYOUTS.find((item) => item.id === id) ?? LAYOUTS[0];
@@ -49,6 +74,8 @@ export const LAYOUT_DEFAULTS: Record<string, ParamValue> = {
   lineWidth: 1.1,
   lineOpacity: 0.9,
   lineColor: "",
+  lineStyle: "solid",
+  dotShape: "circle",
   summaryRatio: 0.18,
 };
 
@@ -65,25 +92,30 @@ export interface IndexCell {
   h: number;
 }
 
-export function indexCells(width: number, height: number, mm: (value: number) => number): IndexCell[] {
-  const left = mm(14);
-  const top = mm(28);
-  const bottom = height - mm(22);
-  const gapX = mm(6);
-  const gapY = mm(5);
+export function indexCells(width: number, height: number, mm: (value: number) => number, reserveBottomMm = 12): IndexCell[] {
+  const left = mm(10);
+  const top = mm(10);
+  const bottom = height - mm(reserveBottomMm);
+  const gapX = mm(5);
+  const gapY = mm(4.5);
   const cols = 4;
   const rows = 6;
-  const cellW = (width - left * 2 - gapX * (cols - 1)) / cols;
-  const cellH = (bottom - top - gapY * (rows - 1)) / rows;
+  const maxW = (width - left * 2 - gapX * (cols - 1)) / cols;
+  const maxH = (bottom - top - gapY * (rows - 1)) / rows;
+  const size = Math.min(maxW, maxH);
+  const gridW = size * cols + gapX * (cols - 1);
+  const gridH = size * rows + gapY * (rows - 1);
+  const originX = (width - gridW) / 2;
+  const originY = top + Math.max(0, (bottom - top - gridH) / 2);
   return LAYOUTS.map((layout, index) => {
     const col = index % cols;
     const row = Math.floor(index / cols);
     return {
       id: layout.id,
-      x: left + col * (cellW + gapX),
-      y: top + row * (cellH + gapY),
-      w: cellW,
-      h: cellH,
+      x: originX + col * (size + gapX),
+      y: originY + row * (size + gapY),
+      w: size,
+      h: size,
     };
   });
 }
@@ -101,6 +133,7 @@ export function drawLayout(page: PageBuilder, layoutId: string, params: Record<s
   const color = (typeof params.lineColor === "string" && params.lineColor) || page.theme.line;
   const sw = page.mm(num(params, "lineWidth", 1.1) * 0.22);
   const opacity = num(params, "lineOpacity", 0.9);
+  const dash = dashFor(page, params);
   const box = { x: margin, y: topMargin, w: page.width - margin * 2, h: page.height - topMargin - margin };
   const ratio = splitRatioOf(layout, params);
   const summary = num(params, "summaryRatio", 0.18);
@@ -135,7 +168,22 @@ export function drawLayout(page: PageBuilder, layoutId: string, params: Record<s
     }
   }
 
-  for (const region of regions) paintRuling(page, region, gap, color, sw, opacity);
+  for (const region of regions) paintRuling(page, region, gap, color, sw, opacity, dash, String(params.dotShape || "circle"));
+}
+
+export function layoutGuides(width: number, height: number, layoutId: string, params: Record<string, ParamValue>, mm: (value: number) => number) {
+  const layout = getLayout(layoutId);
+  const margin = mm(num(params, "marginMm", 12));
+  const box = { x: margin, y: margin, w: width - margin * 2, h: height - margin * 2 };
+  const ratio = splitRatioOf(layout, params);
+  const summary = num(params, "summaryRatio", 0.18);
+  const splitX = layout.split === "full"
+    ? null
+    : layout.split === "right" || layout.split === "mirror"
+      ? box.x + box.w * (1 - ratio)
+      : box.x + box.w * ratio;
+  const summaryY = layout.split === "cornell" || layout.split === "mirror" ? box.y + box.h * (1 - summary) : null;
+  return { box, splitX, summaryY, ratio, summary };
 }
 
 export function drawLayoutInBox(
@@ -145,14 +193,15 @@ export function drawLayoutInBox(
   params: Record<string, ParamValue> = {},
 ) {
   const layout = getLayout(layoutId);
-  const gap = Math.max(5, Math.min(box.w, box.h) / (layout.ruling === "grid" ? 6 : layout.ruling === "dot" ? 5.5 : 7));
-  const color = (typeof params.lineColor === "string" && params.lineColor) || page.theme.muted;
-  const sw = Math.max(1, Math.min(box.w, box.h) * 0.012);
-  const inset = Math.max(3, box.w * 0.08);
+  const inset = Math.max(3, box.w * 0.06);
   const inner = { x: box.x + inset, y: box.y + inset, w: box.w - inset * 2, h: box.h - inset * 2 };
-  const ratio = splitRatioOf(layout, params);
-  const summary = typeof params.summaryRatio === "number" ? params.summaryRatio : 0.22;
-  page.rect({ t: "rect", x: box.x, y: box.y, w: box.w, h: box.h, stroke: page.theme.line, sw, r: Math.min(box.w, box.h) * 0.08 });
+  const span = Math.min(inner.w, inner.h);
+  const gap = Math.max(3.2, span / (layout.ruling === "lined" ? 14 : layout.ruling === "dot" ? 12 : 15));
+  const color = (typeof params.lineColor === "string" && params.lineColor) || "#C3CAB4";
+  const sw = Math.max(0.45, span * 0.0048);
+  const ratio = splitRatioOf(layout, {});
+  const summary = 0.2;
+  page.rect({ t: "rect", x: box.x, y: box.y, w: box.w, h: box.h, stroke: "#C9D0BE", sw: Math.max(0.8, sw), r: Math.min(box.w, box.h) * 0.08 });
 
   const regions: { x: number; y: number; w: number; h: number; ruling: Ruling }[] = [];
   if (layout.split === "full") {
@@ -161,43 +210,36 @@ export function drawLayoutInBox(
     const leftW = inner.w * ratio;
     regions.push({ x: inner.x, y: inner.y, w: leftW, h: inner.h, ruling: layout.ruling });
     regions.push({ x: inner.x + leftW, y: inner.y, w: inner.w - leftW, h: inner.h, ruling: layout.ruling });
-    page.line({ t: "line", x1: inner.x + leftW, y1: inner.y, x2: inner.x + leftW, y2: inner.y + inner.h, color: page.theme.accent, sw: sw + 0.6 });
+    page.line({ t: "line", x1: inner.x + leftW, y1: inner.y, x2: inner.x + leftW, y2: inner.y + inner.h, color, sw });
   } else if (layout.split === "left" || layout.split === "cornell") {
     const leftW = inner.w * ratio;
     const bodyH = layout.split === "cornell" ? inner.h * (1 - summary) : inner.h;
     regions.push({ x: inner.x, y: inner.y, w: leftW, h: bodyH, ruling: "blank" });
     regions.push({ x: inner.x + leftW, y: inner.y, w: inner.w - leftW, h: bodyH, ruling: layout.ruling });
-    page.line({ t: "line", x1: inner.x + leftW, y1: inner.y, x2: inner.x + leftW, y2: inner.y + bodyH, color: page.theme.accent, sw });
+    page.line({ t: "line", x1: inner.x + leftW, y1: inner.y, x2: inner.x + leftW, y2: inner.y + bodyH, color, sw });
     if (layout.split === "cornell") {
       regions.push({ x: inner.x, y: inner.y + bodyH, w: inner.w, h: inner.h - bodyH, ruling: "lined" });
-      page.line({ t: "line", x1: inner.x, y1: inner.y + bodyH, x2: inner.x + inner.w, y2: inner.y + bodyH, color: page.theme.accent, sw });
+      page.line({ t: "line", x1: inner.x, y1: inner.y + bodyH, x2: inner.x + inner.w, y2: inner.y + bodyH, color, sw });
     }
   } else {
     const rightW = inner.w * ratio;
     const bodyH = layout.split === "mirror" ? inner.h * (1 - summary) : inner.h;
     regions.push({ x: inner.x, y: inner.y, w: inner.w - rightW, h: bodyH, ruling: layout.ruling });
     regions.push({ x: inner.x + inner.w - rightW, y: inner.y, w: rightW, h: bodyH, ruling: "blank" });
-    page.line({ t: "line", x1: inner.x + inner.w - rightW, y1: inner.y, x2: inner.x + inner.w - rightW, y2: inner.y + bodyH, color: page.theme.accent, sw });
+    page.line({ t: "line", x1: inner.x + inner.w - rightW, y1: inner.y, x2: inner.x + inner.w - rightW, y2: inner.y + bodyH, color, sw });
     if (layout.split === "mirror") {
       regions.push({ x: inner.x, y: inner.y + bodyH, w: inner.w, h: inner.h - bodyH, ruling: "lined" });
-      page.line({ t: "line", x1: inner.x, y1: inner.y + bodyH, x2: inner.x + inner.w, y2: inner.y + bodyH, color: page.theme.accent, sw });
+      page.line({ t: "line", x1: inner.x, y1: inner.y + bodyH, x2: inner.x + inner.w, y2: inner.y + bodyH, color, sw });
     }
   }
-  for (const region of regions) paintRuling(page, region, gap, color, sw, 0.9);
-  if (layout.split === "half") {
-    const x = inner.x + inner.w * ratio;
-    page.line({ t: "line", x1: x, y1: inner.y, x2: x, y2: inner.y + inner.h, color: page.theme.ink, sw: sw + 0.8 });
-  } else if (layout.split === "left" || layout.split === "cornell") {
-    const x = inner.x + inner.w * ratio;
-    const bodyH = layout.split === "cornell" ? inner.h * (1 - summary) : inner.h;
-    page.line({ t: "line", x1: x, y1: inner.y, x2: x, y2: inner.y + bodyH, color: page.theme.accent, sw: sw + 0.6 });
-    if (layout.split === "cornell") page.line({ t: "line", x1: inner.x, y1: inner.y + bodyH, x2: inner.x + inner.w, y2: inner.y + bodyH, color: page.theme.accent, sw: sw + 0.6 });
-  } else if (layout.split === "right" || layout.split === "mirror") {
-    const x = inner.x + inner.w * (1 - ratio);
-    const bodyH = layout.split === "mirror" ? inner.h * (1 - summary) : inner.h;
-    page.line({ t: "line", x1: x, y1: inner.y, x2: x, y2: inner.y + bodyH, color: page.theme.accent, sw: sw + 0.6 });
-    if (layout.split === "mirror") page.line({ t: "line", x1: inner.x, y1: inner.y + bodyH, x2: inner.x + inner.w, y2: inner.y + bodyH, color: page.theme.accent, sw: sw + 0.6 });
-  }
+  for (const region of regions) paintRuling(page, region, gap, color, sw, 0.85, undefined, "circle");
+}
+
+function dashFor(page: PageBuilder, params: Record<string, ParamValue>) {
+  const style = String(params.lineStyle || "solid");
+  if (style === "dashed") return [page.mm(1.6), page.mm(1.1)];
+  if (style === "dotted") return [page.mm(0.35), page.mm(1.1)];
+  return undefined;
 }
 
 function paintRuling(
@@ -207,27 +249,33 @@ function paintRuling(
   color: string,
   sw: number,
   opacity: number,
+  dash?: number[],
+  dotShape = "circle",
 ) {
   if (box.ruling === "blank" || gap <= 0) return;
   if (box.ruling === "lined") {
     for (let y = box.y + gap; y < box.y + box.h; y += gap) {
-      page.line({ t: "line", x1: box.x, y1: y, x2: box.x + box.w, y2: y, color, sw, opacity });
+      page.line({ t: "line", x1: box.x, y1: y, x2: box.x + box.w, y2: y, color, sw, opacity, dash });
     }
     return;
   }
   if (box.ruling === "grid") {
     for (let x = box.x; x <= box.x + box.w + 0.5; x += gap) {
-      page.line({ t: "line", x1: x, y1: box.y, x2: x, y2: box.y + box.h, color, sw, opacity });
+      page.line({ t: "line", x1: x, y1: box.y, x2: x, y2: box.y + box.h, color, sw, opacity, dash });
     }
     for (let y = box.y; y <= box.y + box.h + 0.5; y += gap) {
-      page.line({ t: "line", x1: box.x, y1: y, x2: box.x + box.w, y2: y, color, sw, opacity });
+      page.line({ t: "line", x1: box.x, y1: y, x2: box.x + box.w, y2: y, color, sw, opacity, dash });
     }
     return;
   }
-  const r = Math.max(page.mm(0.28), sw);
+  const r = Math.max(page.mm(0.22), sw * 0.7);
   for (let y = box.y; y <= box.y + box.h; y += gap) {
     for (let x = box.x; x <= box.x + box.w; x += gap) {
-      page.circle({ t: "circle", x, y, r, fill: color, opacity });
+      if (dotShape === "square") page.rect({ t: "rect", x: x - r, y: y - r, w: r * 2, h: r * 2, fill: color, opacity });
+      else if (dotShape === "cross") {
+        page.line({ t: "line", x1: x - r * 1.6, y1: y, x2: x + r * 1.6, y2: y, color, sw: Math.max(0.6, r * 0.7), opacity });
+        page.line({ t: "line", x1: x, y1: y - r * 1.6, x2: x, y2: y + r * 1.6, color, sw: Math.max(0.6, r * 0.7), opacity });
+      } else page.circle({ t: "circle", x, y, r, fill: color, opacity });
     }
   }
 }

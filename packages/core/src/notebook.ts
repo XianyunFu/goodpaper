@@ -226,9 +226,8 @@ function drawPaperIndex(state: BuildState) {
     font: "sans",
     weight: 600,
   });
-  const params = { ...LAYOUT_DEFAULTS, lineColor: state.theme.muted, ...(state.options.layoutParams ?? {}) };
-  for (const cell of indexCells(page.width, page.height, page.mm)) {
-    drawLayoutInBox(page, cell.id, cell, params);
+  for (const cell of indexCells(page.width, page.height, page.mm, 22)) {
+    drawLayoutInBox(page, cell.id, cell);
     page.link({ x: cell.x, y: cell.y, w: cell.w, h: cell.h, targetPage: 7 });
   }
   drawBottomTabs(page, 4);
